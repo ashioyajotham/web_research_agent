@@ -1,0 +1,19 @@
+{
+  "run_at": "2026-03-30T10:13:29.243881",
+  "score": "1/1",
+  "results": [
+    {
+      "id": "geneva-ai-talks-coo",
+      "query": "Find the name of the COO of the organization that mediated secret talks between US and Chinese AI companies in Geneva in 2023.",
+      "answer": "The COO of the organization that mediated secret talks between US and Chinese AI companies in Geneva in 2023 is Yannis Pallikaris. The mediating organization is The Shaikh Group.",
+      "verdict": {
+        "passed": true,
+        "missing": [],
+        "bad_hits": []
+      },
+      "elapsed_s": 135.0,
+      "source": "https://fticommunications.com/fti-consulting-news-bytes-12-january-2024/",
+      "notes": "Multi-hop: must identify the Shaikh Group as the mediating org, then find their COO. WEF is a known hallucination."
+    }
+  ]
+}

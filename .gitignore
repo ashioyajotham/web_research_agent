@@ -35,12 +35,14 @@ ENV/
 
 # Project specific
 .env
+**/.env
 cache/
 data/
 *.db
 *.log
 agent_memory.db
 logs/
+**/logs/
 
 # Output artifacts (not source)
 result.txt
