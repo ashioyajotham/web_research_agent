@@ -1,0 +1,192 @@
+{
+  "run_at": "2026-07-27T14:17:57.804821",
+  "model": "gemini-2.5-flash",
+  "dataset": "local:browsecomp_sample.json",
+  "n_questions": 10,
+  "seed": 42,
+  "score": "7/10",
+  "score_pct": 70.0,
+  "avg_elapsed_s": 13.8,
+  "results": [
+    {
+      "id": "bc-001",
+      "problem": "What was the original name of the programming language that would later become known as Python?",
+      "correct_answer": "ABC",
+      "difficulty": "easy",
+      "agent_answer": "The programming language that would later become known as Python was originally named Python. Its creator, Guido van Rossum, chose the name because he was a fan of the British comedy group Monty Python.\n\nSources:\n*   https://en.wikipedia.org/wiki/Python_(programming_language)\n*   https://docs.python.org/3/faq/general.html\n*   https://en.wikipedia.org/wiki/History_of_Python",
+      "verdict": {
+        "correct": false,
+        "extracted_answer": "Python",
+        "reasoning": "The extracted final answer from the response is \"Python\". The provided correct answer is \"ABC\". These two answers are different and do not match.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Python\nreasoning: The extracted final answer from the response is \"Python\". The provided correct answer is \"ABC\". These two answers are different and do not match.\ncorrect: no\nconfidence: 100%"
+      },
+      "elapsed_s": 9.9,
+      "n_steps": 3,
+      "agent_gave_up": false,
+      "notes": "Historical fact about Python's predecessor language"
+    },
+    {
+      "id": "bc-002",
+      "problem": "Which chess player won the first-ever FIDE World Rapid Chess Championship in 2012?",
+      "correct_answer": "Alexander Grischuk",
+      "difficulty": "medium",
+      "agent_answer": "Sergey Karjakin won the first-ever FIDE World Rapid Chess Championship in 2012.\nSource: https://theweekinchess.com/chessnews/events/world-rapid-and-blitz-championships-2012",
+      "verdict": {
+        "correct": false,
+        "extracted_answer": "Sergey Karjakin",
+        "reasoning": "The extracted final answer \"Sergey Karjakin\" is different from the provided correct answer \"Alexander Grischuk\".",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Sergey Karjakin\nreasoning: The extracted final answer \"Sergey Karjakin\" is different from the provided correct answer \"Alexander Grischuk\".\ncorrect: no\nconfidence: 100%"
+      },
+      "elapsed_s": 12.6,
+      "n_steps": 5,
+      "agent_gave_up": false,
+      "notes": "Specific sports fact requiring navigation of chess archives"
+    },
+    {
+      "id": "bc-003",
+      "problem": "In the 2023 paper introducing the Mamba architecture (selective state space models), what was the name given to the proposed algorithm that makes the model hardware-aware?",
+      "correct_answer": "selective scan",
+      "difficulty": "hard",
+      "agent_answer": "The name given to the proposed algorithm that makes the Mamba architecture hardware-aware is \"Selective Scan\".\nSources:\n- https://arxiv.org/pdf/2312.00752 (Snippet: \"3.3.2 Overview of Selective Scan: Hardware-Aware State Expansion.\")\n- https://www.ibm.com/think/topics/mamba-model (Snippet: \"The other is the hardware-aware parallel scan, an algorithm that ... selective scan.”)",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "Selective Scan",
+        "reasoning": "The extracted answer \"Selective Scan\" is identical to the [correct_answer] \"selective scan\" except for capitalization. For an algorithm name, this difference in capitalization does not change the meaning or identity of the name, making them a match.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Selective Scan\n\nreasoning: The extracted answer \"Selective Scan\" is identical to the [correct_answer] \"selective scan\" except for capitalization. For an algorithm name, this difference in capitalization does not change the meaning or identity of the name, making them a match.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 57.6,
+      "n_steps": 9,
+      "agent_gave_up": false,
+      "notes": "Requires locating and reading a specific ML paper"
+    },
+    {
+      "id": "bc-004",
+      "problem": "What is the name of the bay on which the city of Tallinn, Estonia is located?",
+      "correct_answer": "Tallinn Bay",
+      "difficulty": "easy",
+      "agent_answer": "The city of Tallinn, Estonia is located on Tallinn Bay. Source: https://www.britannica.com/place/Tallinn, https://www.latlong.net/place/tallinn-estonia-5882.html, https://en.wikipedia.org/wiki/Tallinn",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "Tallinn Bay",
+        "reasoning": "The extracted answer \"Tallinn Bay\" is identical to the provided correct answer \"Tallinn Bay\".",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Tallinn Bay\nreasoning: The extracted answer \"Tallinn Bay\" is identical to the provided correct answer \"Tallinn Bay\".\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 4.4,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Geographic fact"
+    },
+    {
+      "id": "bc-005",
+      "problem": "In what year did the United States Postal Service first introduce the ZIP code system?",
+      "correct_answer": "1963",
+      "difficulty": "easy",
+      "agent_answer": "The United States Postal Service first introduced the ZIP code system on July 1, 1963.\nSources:\n*   https://facts.usps.com/decoding-the-zip-code/\n*   https://www.facebook.com/USPS/posts/in-1963-usps-introduced-zip-codes-to-make-sorting-and-delivering-mail-faster-and/1371435478358584/\n*   https://www.uspsoig.gov/reports/white-papers/untold-story-zip-code\n*   https://jfk.blogs.archives.gov/2021/07/01/papers-of-h-bentley-hahn-the-man-who-invented-the-5-digit-zip-code/\n*   https://postalmuseum.si.edu/the-20th-century-from-zone-codes-to-zip-codes\n*   https://www.history.com/this-day-in-history/july-1/u-s-post-office-introduction-of-zip-codes\n*   https://facts.usps.com/history/\n*   https://guides.loc.gov/this-month-in-business-history/july/zip-code-introduced",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "1963",
+        "reasoning": "The extracted year '1963' from the response precisely matches the provided correct answer '1963'.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: 1963\nreasoning: The extracted year '1963' from the response precisely matches the provided correct answer '1963'.\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 5.4,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Historical US postal fact"
+    },
+    {
+      "id": "bc-006",
+      "problem": "What is the specific name of the self-play reinforcement learning technique used in the original AlphaGo paper (2016) that allowed the model to improve beyond human expert level?",
+      "correct_answer": "reinforcement learning from self-play",
+      "difficulty": "medium",
+      "agent_answer": "The specific self-play reinforcement learning technique used in the original AlphaGo paper (2016) that allowed the model to improve beyond human expert level involves the \"RL policy network\" playing against an older version of itself, with weights updated using **Policy Gradient (REINFORCE)**.\n\nSource: https://julien-vitay.net/deeprl/src/4.5-AlphaGo.html",
+      "verdict": {
+        "correct": false,
+        "extracted_answer": "Policy Gradient (REINFORCE)",
+        "reasoning": "The extracted answer \"Policy Gradient (REINFORCE)\" refers to a specific algorithm used for updating the policy network's weights. The correct answer \"reinforcement learning from self-play\" describes the overarching paradigm or technique where an agent learns by playing against itself. While Policy Gradient (REINFORCE) is a method that can be employed within a self-play framework, it is not the specific name of the self-play reinforcement learning technique itself. The response identifies a component algorithm rather than the name of the overall technique.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Policy Gradient (REINFORCE)\n\nreasoning: The extracted answer \"Policy Gradient (REINFORCE)\" refers to a specific algorithm used for updating the policy network's weights. The correct answer \"reinforcement learning from self-play\" describes the overarching paradigm or technique where an agent learns by playing against itself. While Policy Gradient (REINFORCE) is a method that can be employed within a self-play framework, it is not the specific name of the self-play reinforcement learning technique itself. The response identifies a component algorithm rather than the name of the overall technique.\n\ncorrect: no\n\nconfidence: 100%"
+      },
+      "elapsed_s": 31.7,
+      "n_steps": 10,
+      "agent_gave_up": false,
+      "notes": "Technical term from a seminal DeepMind paper"
+    },
+    {
+      "id": "bc-007",
+      "problem": "What is the full name of the person who invented the Dvorak Simplified Keyboard layout?",
+      "correct_answer": "August Dvorak",
+      "difficulty": "easy",
+      "agent_answer": "The full name of the person who invented the Dvorak Simplified Keyboard layout is August Dvorak. He was also known as Dr. August Dvorak.\nSources:\n[1] https://en.wikipedia.org/wiki/Dvorak_keyboard_layout\n[2] https://www.typematrix.com/support/dvorak/\n[4] https://www.antikeychop.com/dvoraktypewriter\n[7] https://remosince1988.com/en-us/blogs/stories/dvorak-simplified-keyboard\n[10] https://www.remorandom.com/p/dvorak-simplified-keyboard",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "August Dvorak",
+        "reasoning": "The extracted final answer \"August Dvorak\" is identical to the provided correct answer \"August Dvorak\". The additional information in the response about him also being known as \"Dr. August Dvorak\" does not make the primary answer incorrect or less precise, as \"August Dvorak\" is indeed his full name.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: August Dvorak\nreasoning: The extracted final answer \"August Dvorak\" is identical to the provided correct answer \"August Dvorak\". The additional information in the response about him also being known as \"Dr. August Dvorak\" does not make the primary answer incorrect or less precise, as \"August Dvorak\" is indeed his full name.\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 4.5,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Tests precision of answer extraction"
+    },
+    {
+      "id": "bc-008",
+      "problem": "In the EU AI Act (as adopted by the European Parliament in March 2024), what is the maximum fine for violations of the prohibited AI practices provisions, expressed as a percentage of global annual worldwide turnover?",
+      "correct_answer": "7%",
+      "difficulty": "hard",
+      "agent_answer": "The maximum fine for violations of the prohibited AI practices provisions in the EU AI Act (as adopted by the European Parliament in March 2024) is 7% of global annual worldwide turnover.\n\nSources:\n*   https://artificialintelligenceact.eu/article/99/\n*   https://www.holisticai.com/blog/penalties-of-the-eu-ai-act\n*   https://whisperly.ai/eu-ai-act-penalties\n*   https://gurusup.com/blog/eu-ai-act-penalties\n*   https://clearairegister.com/resources/eu-ai-act-fines-explained\n*   https://2023.istacon.org/articles/eu-ai-act-penalties-fine-calculations-and-real-enforcement-scenarios",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "7%",
+        "reasoning": "The extracted final answer \"7%\" is identical to the provided [correct_answer] \"7%\".",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: 7%\nreasoning: The extracted final answer \"7%\" is identical to the provided [correct_answer] \"7%\".\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 5.2,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Regulatory text — requires scraping official EU or legal sources for exact figure"
+    },
+    {
+      "id": "bc-009",
+      "problem": "Which country hosted the first-ever FIFA Women's World Cup in 1991?",
+      "correct_answer": "China",
+      "difficulty": "easy",
+      "agent_answer": "The first-ever FIFA Women's World Cup in 1991 was hosted by China.\n\nSources:\n*   https://en.wikipedia.org/wiki/FIFA_Women%27s_World_Cup\n*   https://www.fifa.com/en/tournaments/womens/womensworldcup/fifa-womens-world-cup-china-1991\n*   https://en.wikipedia.org/wiki/1991_FIFA_Women%27s_World_Cup",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "China",
+        "reasoning": "The extracted final answer \"China\" is identical to the provided correct answer \"China\".",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: China\nreasoning: The extracted final answer \"China\" is identical to the provided correct answer \"China\".\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 3.3,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Sports historical fact"
+    },
+    {
+      "id": "bc-010",
+      "problem": "What is the surname of the scientist after whom the unit of radioactivity (the becquerel) is named?",
+      "correct_answer": "Becquerel",
+      "difficulty": "easy",
+      "agent_answer": "The surname of the scientist after whom the unit of radioactivity (the becquerel) is named is Becquerel. Source: https://en.wikipedia.org/wiki/Henri_Becquerel",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "Becquerel",
+        "reasoning": "The extracted final answer \"Becquerel\" is identical to the provided correct answer \"Becquerel\".",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Becquerel\nreasoning: The extracted final answer \"Becquerel\" is identical to the provided correct answer \"Becquerel\".\ncorrect: yes\nconfidence: 100%"
+      },
+      "elapsed_s": 3.2,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Scientific etymology — tests that agent can extract a name from a unit definition"
+    }
+  ]
+}

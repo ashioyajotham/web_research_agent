@@ -44,7 +44,7 @@ def run(case_ids: list = None, out_path: str = None):
             print(f"No cases matched ids: {case_ids}")
             sys.exit(1)
 
-    from cli import initialize_agent
+    from webresearch.main import initialize_agent
 
     results = []
     passed = 0
