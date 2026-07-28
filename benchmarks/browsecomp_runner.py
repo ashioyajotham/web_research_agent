@@ -38,6 +38,8 @@ Published baselines (for context):
 """
 
 import argparse
+import base64
+import hashlib
 import io
 import json
 import logging
@@ -98,6 +100,30 @@ BASELINES = {
 }
 
 
+# ── BrowseComp decryption (mirrors openai/simple-evals browsecomp_eval.py) ─────
+
+def _derive_key(canary: str) -> bytes:
+    """Derive a 32-byte key from the canary string using SHA-256.
+
+    Matches OpenAI simple-evals: derive_key(password, length=32)
+    """
+    return hashlib.sha256(canary.encode("utf-8")).digest()
+
+
+def _xor_decrypt(ciphertext_b64: str, key: bytes) -> str:
+    """Decrypt a base64-encoded XOR-ciphered string.
+
+    Matches OpenAI simple-evals repeating-key XOR scheme.
+    Returns the original plaintext, or the raw ciphertext on failure.
+    """
+    try:
+        ciphertext = base64.b64decode(ciphertext_b64)
+        plaintext = bytes([c ^ key[i % len(key)] for i, c in enumerate(ciphertext)])
+        return plaintext.decode("utf-8")
+    except Exception:
+        return ciphertext_b64  # fall back to raw if decryption fails
+
+
 # ── Dataset loading ────────────────────────────────────────────────────────────
 
 def load_local_sample(path: Path) -> list[dict]:
@@ -120,6 +146,11 @@ def load_hf_dataset(n: int = 20, seed: int = 42) -> list[dict]:
     """
     Load N questions from smolagents/browse_comp on HuggingFace.
     Requires: pip install datasets
+
+    The HuggingFace dataset stores both 'problem' and 'answer' as XOR
+    ciphertext encrypted with a key derived from the per-row 'canary' field
+    (SHA-256 of canary → 32-byte repeating XOR key). This matches the
+    decryption logic in openai/simple-evals browsecomp_eval.py.
     """
     try:
         from datasets import load_dataset
@@ -141,25 +172,45 @@ def load_hf_dataset(n: int = 20, seed: int = 42) -> list[dict]:
     print(f"  Dataset size: {len(ds)} questions")
     print(f"  Columns: {ds.column_names}")
 
-    # Determine the question and answer column names (handle variations)
+    # Determine column names (handle schema variations)
     q_col = "problem" if "problem" in ds.column_names else ds.column_names[0]
     a_col = "answer" if "answer" in ds.column_names else ds.column_names[1]
+    canary_col = "canary" if "canary" in ds.column_names else None
+
+    has_decryption = canary_col is not None
+    if has_decryption:
+        print("  Decryption: enabled (canary-based XOR, matching openai/simple-evals)")
+    else:
+        print("  Decryption: DISABLED (no canary column found — questions may be ciphertext)")
 
     rng = random.Random(seed)
     indices = list(range(len(ds)))
     rng.shuffle(indices)
     selected = indices[:n]
 
-    return [
-        {
+    results = []
+    for idx in selected:
+        row = ds[idx]
+        problem_raw = row[q_col]
+        answer_raw  = row[a_col]
+
+        if has_decryption and row.get(canary_col):
+            key = _derive_key(row[canary_col])
+            problem = _xor_decrypt(problem_raw, key)
+            answer  = _xor_decrypt(answer_raw, key)
+        else:
+            problem = problem_raw
+            answer  = answer_raw
+
+        results.append({
             "id": f"hf-{idx}",
-            "problem": ds[idx][q_col],
-            "answer": ds[idx][a_col],
+            "problem": problem,
+            "answer": answer,
             "difficulty": "unknown",
             "notes": "",
-        }
-        for idx in selected
-    ]
+        })
+
+    return results
 
 
 # ── LLM judge ─────────────────────────────────────────────────────────────────
