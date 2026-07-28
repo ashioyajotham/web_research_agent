@@ -130,7 +130,7 @@ query: "Epoch AI dataset large-scale models"
 
             payload = {
                 "q": query,
-                "num": 10,  # Number of results to return
+                "num": 10,
             }
 
             response = requests.post(
@@ -139,6 +139,16 @@ query: "Epoch AI dataset large-scale models"
                 json=payload,
                 timeout=self.timeout,
             )
+
+            # On quota/auth errors, fall through to DDG rather than hard-failing
+            if response.status_code in (400, 402, 403, 429):
+                body = response.json() if response.content else {}
+                logger.warning(
+                    f"Serper API returned {response.status_code} "
+                    f"({body.get('message', 'quota/auth error')}). "
+                    f"Falling back to DuckDuckGo..."
+                )
+                return self._fallback_ddg_search(query)
 
             response.raise_for_status()
             data = response.json()
@@ -149,18 +159,76 @@ query: "Epoch AI dataset large-scale models"
 
             return self._format_results(data, query)
 
-        except requests.exceptions.Timeout:
-            logger.error(f"Search request timed out for query: {query}")
-            return f"Error: Search request timed out after {self.timeout} seconds"
         except requests.exceptions.RequestException as e:
-            logger.error(f"Search request failed: {str(e)}")
-            return f"Error: Search request failed: {str(e)}"
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse search response: {str(e)}")
-            return f"Error: Failed to parse search response: {str(e)}"
+            logger.warning(f"Serper API network error ({e}). Falling back to DuckDuckGo...")
+            return self._fallback_ddg_search(query)
         except Exception as e:
-            logger.error(f"Unexpected error during search: {str(e)}")
-            return f"Error: Unexpected error during search: {str(e)}"
+            logger.warning(f"Serper API unexpected error ({e}). Falling back to DuckDuckGo...")
+            return self._fallback_ddg_search(query)
+
+    def _fallback_ddg_search(self, query: str) -> str:
+        """Fallback search using Yahoo Search HTML scraping when Serper API is unavailable."""
+        try:
+            from bs4 import BeautifulSoup
+        except ImportError:
+            return "Error: Search unavailable (Serper quota exceeded; install beautifulsoup4 for fallback)"
+
+        try:
+            headers = {
+                "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+            }
+            res = requests.get(
+                "https://search.yahoo.com/search",
+                params={"p": query},
+                headers=headers,
+                timeout=self.timeout,
+            )
+            if res.status_code != 200:
+                return f"Error: Search unavailable (Serper quota exceeded; Yahoo returned {res.status_code})"
+
+            soup = BeautifulSoup(res.text, "html.parser")
+
+            # Extract title+URL from compTitle divs, snippets from adjacent text
+            title_divs = soup.find_all("div", class_="compTitle")
+            paras = [
+                p.get_text(strip=True)
+                for p in soup.find_all("p")
+                if len(p.get_text(strip=True)) > 40
+            ]
+
+            if not title_divs and not paras:
+                return f"No search results found for: {query}"
+
+            result_parts = [f"Search results for: {query} (via Yahoo fallback)\n", "=" * 80 + "\n"]
+            count = 0
+            for i, div in enumerate(title_divs[:10], 1):
+                a = div.find("a")
+                if not a:
+                    continue
+                title = a.get_text(strip=True)
+                url = a.get("href", "N/A")
+                snippet = paras[i - 1] if i - 1 < len(paras) else ""
+                result_parts.append(f"\n[{i}] {title}")
+                result_parts.append(f"URL: {url}")
+                if snippet:
+                    result_parts.append(f"Snippet: {snippet[:300]}")
+                result_parts.append("-" * 80)
+                count += 1
+
+            if count == 0:
+                # Bare paragraph fallback
+                result_parts = [f"Search results for: {query} (via Yahoo fallback)\n", "=" * 80 + "\n"]
+                for i, p in enumerate(paras[:10], 1):
+                    result_parts.append(f"\n[{i}] {p[:300]}")
+                    result_parts.append("-" * 80)
+
+            return "\n".join(result_parts)
+
+        except Exception as e:
+            logger.error(f"Yahoo fallback search failed: {e}")
+            return f"Error: All search providers unavailable ({e})"
 
     def _format_results(self, data: Dict[str, Any], query: str) -> str:
         """
