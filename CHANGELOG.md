@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-12
+
+### Added
+- **Native structured function calling across all providers** (`llm.py`, `llm_compat.py`, `llm_chain.py`, `agent.py`, `tools/base.py`) — `ReActAgent` now executes structured multi-turn native tool calls (`generate_turn`) across Gemini (`google-genai`) and OpenAI-compatible providers (`Groq`, `OpenRouter`, `DeepSeek`, `Ollama`), supporting concurrent multi-tool turns, structural `system` / `user` / `tool` role isolation, and cross-provider mid-conversation failover while retaining automatic text-ReAct fallback for custom text-only LLMs.
+- **Automatic JSON Schema tool introspection** (`tools/base.py`, `tools/__init__.py`) — built-in tools declare validated JSON Schemas (`parameters_schema`) and custom `Tool` subclasses automatically derive their JSON Schema from `execute()` type annotations with zero boilerplate.
+- **Adaptive multi-round Deep Research with shared worker cache** (`parallel.py`) — upgraded `ParallelResearchAgent` from single-pass static decomposition into an iterative **Decompose → Parallel Workers → Evaluator Gap-Check (`FOLLOWUP:`) → Synthesize** architecture with entity-grouped decomposition, a thread-safe cross-worker URL/search deduplication cache, and full worker citation trace propagation.
+- **PDF keyword page search (`query=`)** (`tools/pdf.py`) — `pdf_extract` now accepts an optional `query` keyword/phrase parameter to scan large corporate/academic PDFs and extract only matching pages and tables in one call without blind page-range guessing.
+- **Safe declarative CSV/TSV analyzer (`tabular_data`)** (`tools/tabular.py`, `main.py`, `cli.py`) — added a pure-stdlib `TabularDataTool` supporting schema inspection, column projection, row filtering, numeric/chronological sorting, and progressive running-maximum extraction on multi-thousand-row datasets up to 25 MB without enabling arbitrary subprocess code execution.
+- **Domain-neutral prompt hardening & automated zero-eval-leakage guardrails** (`agent.py`, `parallel.py`, `tests/test_prompt_purity_and_tabular.py`) — scrubbed all benchmark-adjacent domain examples from prompts and tool schemas, made the 3-search anti-loop hint list-compilation-aware, and added CI tests asserting zero benchmark/entity leakage across all prompts and tool schemas.
+- **Anti-search-loop guardrails, unquoted search retry & full-context final synthesis** (`agent.py`, `tools/search.py`, `config.py`) — automatic unquoted retry when quoted `search` queries return 0 hits, inline scrape-nudge after 3 consecutive searches without page reads, a 2-turn remaining budget notice, a full-context `tools=None` final synthesis turn when tool iterations expire, and defaults raised to `MAX_ITERATIONS=20`, `SUB_ITERATIONS=10`, and `MAX_TOOL_OUTPUT_LENGTH=8000`.
+- **Interactive human-in-the-loop code approval & headless skip notice** (`tools/code_executor.py`, `main.py`, `cli.py`, `tui.py`) — in interactive TUI mode (`webresearch`), `execute_code` is visible in the agent's tool registry so the model can request Python computation when needed, pausing the live spinner to display syntax-highlighted code and prompting `[y]es / [n]o / [a]lways this session` (AST-blocked snippets are rejected before prompting). In headless CLI/CI mode without `--allow-code`, any `execute_code` request is non-blockingly declined with a clear terminal notice (`re-run with --allow-code to enable`) and `"code_execution_blocked": true` in `--json` / `--batch` output.
+- **Machine-readable `--json` CLI output & direct menu query entry** (`cli.py`, `tui.py`) — added `--json`, `--model`, and `--max-iterations` CLI flags, support for typing questions directly at the interactive `❯` menu prompt, clean `EOFError` exit handling, and fixed-height transient Rich `Live` panels with stream-log suppression to prevent terminal box tearing.
+- **Persistent thread-local Playwright sessions** (`tools/browser.py`) — `scrape_js` now reuses a lazy thread-local headless Chromium browser across sequential calls (eliminating repeated 3–4 s browser cold-starts) with automatic `atexit` and `close_browser_sessions()` cleanup.
+
+### Changed
+- **Migrated from deprecated `google-generativeai` to `google-genai`** (`pyproject.toml`, `requirements.txt`, `llm.py`) — eliminated deprecated SDK dependency and process-global `genai.configure()` state in favor of isolated `genai.Client` instances that preserve Gemini 2.5+ thinking parts and signatures across tool turns.
+
+### Fixed
+- **Streamed HTTP response decoding crash** (`tools/tabular.py`, `tools/scrape.py`) — eliminated `resp.apparent_encoding` access after `resp.iter_content()` streaming (which raised `RuntimeError: The content for this response was already consumed` whenever servers omitted `charset=` on `text/csv` or `text/html`), decoding buffered bytes directly via `utf-8-sig` with `latin-1` fallback.
+- **Eliminated redundant `think` round-trips in native tool mode** (`agent.py`) — native tool-calling runs exclude the no-op `think` tool declaration so models reason inline inside tool-call turns, cutting API round-trips and RPM usage by 40–60%.
+- **Editorial Rich Markdown terminal rendering, extension-aware batch exports & deduplicated Sources** (`tui.py`, `cli.py`, `main.py`) — answers now render through a left-accented Rich Markdown pipeline (bold typography, left-aligned headings, bullets, and aligned Unicode comparison tables instead of raw `###` / `**` syntax), convert inline and display LaTeX math (e.g. `$\text{CO}_2\text{e}$`, `$$\frac{a - b}{a} \times 100$$`, `\mathbf{...}`) into clean Unicode/Markdown while preserving currency amounts, rotate richer live status phrases every ~3s with zero added latency, merge trailing LLM reference sections into one canonical domain-labeled `Sources` footer, remove empty `()` prompt markers, report both `sub-queries` and `tool steps` in Deep Research, and export clean `.md`, `.json`, or stripped plain-text `.txt` files based on filename extension in both interactive save and `--batch -o` mode.
+- **Package status promoted to `5 - Production/Stable`** (`pyproject.toml`).
+
 ## [2.5.1] - 2026-12-12
 
 ### Added
@@ -832,7 +855,7 @@ When contributing:
 
 Example:
 ```markdown
-## [Unreleased]
+## [X.Y.Z] - YYYY-MM-DD
 
 ### Added
 - New database query tool for SQL operations (#123)

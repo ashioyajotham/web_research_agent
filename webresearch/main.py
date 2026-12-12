@@ -24,6 +24,7 @@ from .tools import (
     PDFExtractTool,
     ScrapeTool,
     SearchTool,
+    TabularDataTool,
     ThinkTool,
     ToolManager,
     pdf_available,
@@ -70,31 +71,127 @@ def read_tasks(task_file: str) -> List[str]:
     return tasks
 
 
+def _markdown_to_plain_text(md: str) -> str:
+    """Convert normalized Markdown into clean plain text for `.txt` output files."""
+    import re
+
+    text = md or ""
+    # Convert markdown links `[label](url)` -> `label (url)` (avoid double-printing bare URLs)
+    text = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)]+)\)",
+        lambda m: m.group(2) if m.group(1).strip() == m.group(2).strip() else f"{m.group(1)} ({m.group(2)})",
+        text,
+    )
+    # Strip heading hashes `### Title` -> `Title`
+    text = re.sub(r"(?m)^#{1,6}\s+", "", text)
+    # Strip bold/italic emphasis markers outside code fences
+    parts = re.split(r"(```[\s\S]*?```)", text)
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        seg = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", seg)
+        seg = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", seg)
+        seg = re.sub(r"`([^`\n]+)`", r"\1", seg)
+        parts[idx] = seg
+    return "".join(parts).strip()
+
+
 def write_results(output_file: str, results: List[dict]) -> None:
-    """Write batch execution results to an output text file."""
+    """Write batch execution results formatted cleanly by file extension (.md, .json, or .txt)."""
+    import json
+    from .tui import extract_and_deduplicate_sources
+
     logger = logging.getLogger(__name__)
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lower = output_file.lower()
+
+    if lower.endswith(".json"):
+        cleaned_results = []
+        for r in results:
+            clean_body, merged_sources = extract_and_deduplicate_sources(
+                r.get("answer", ""), r.get("sources", [])
+            )
+            cleaned_results.append(
+                {
+                    **r,
+                    "answer": clean_body or r.get("answer", ""),
+                    "sources": merged_sources,
+                }
+            )
+        payload = {
+            "generated_at": generated_at,
+            "total_tasks": len(cleaned_results),
+            "results": cleaned_results,
+        }
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        logger.info("Results written to: %s", output_file)
+        return
+
+    if lower.endswith(".md"):
+        with open(output_file, "w", encoding="utf-8") as f:
+            f.write("# Web Research Agent Results\n\n")
+            f.write(f"*Generated: {generated_at} · {len(results)} task(s)*\n\n")
+            for i, result in enumerate(results, 1):
+                clean_body, merged_sources = extract_and_deduplicate_sources(
+                    result.get("answer", ""), result.get("sources", [])
+                )
+                f.write("---\n\n")
+                f.write(f"## Task {i}\n\n")
+                for line in str(result.get("task", "")).splitlines():
+                    f.write(f"> {line}\n")
+                f.write("\n")
+                f.write(f"{clean_body or result.get('answer', '')}\n\n")
+                if result.get("error"):
+                    f.write(f"> **Error:** {result['error']}\n\n")
+                if merged_sources:
+                    f.write("### Sources\n\n")
+                    for idx_s, url in enumerate(merged_sources, 1):
+                        f.write(f"{idx_s}. <{url}>\n")
+                    f.write("\n")
+                f.write(
+                    f"*Execution time: {result.get('execution_time', 'N/A')}s · "
+                    f"Tool steps: {result.get('num_steps', 'N/A')}*\n\n"
+                )
+        logger.info("Results written to: %s", output_file)
+        return
+
     with open(output_file, "w", encoding="utf-8") as f:
-        f.write("=" * 100 + "\n")
+        f.write("=" * 80 + "\n")
         f.write("WEB RESEARCH AGENT RESULTS\n")
-        f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-        f.write("=" * 100 + "\n\n")
+        f.write(f"Generated: {generated_at}\n")
+        f.write("=" * 80 + "\n\n")
 
         for i, result in enumerate(results, 1):
-            f.write(f"\n{'=' * 100}\n")
+            clean_body, merged_sources = extract_and_deduplicate_sources(
+                result.get("answer", ""), result.get("sources", [])
+            )
+            plain_answer = _markdown_to_plain_text(clean_body or result.get("answer", ""))
             f.write(f"TASK {i}\n")
-            f.write(f"{'=' * 100}\n\n")
-            f.write(f"TASK DESCRIPTION:\n{result['task']}\n\n")
-            f.write(f"{'-' * 100}\n\n")
-            f.write(f"ANSWER:\n{result['answer']}\n\n")
+            f.write("-" * 80 + "\n")
+            f.write(f"{result['task']}\n\n")
+            f.write("ANSWER:\n")
+            f.write(f"{plain_answer}\n\n")
             if result.get("error"):
                 f.write(f"ERROR: {result['error']}\n\n")
-            f.write(f"Execution time: {result.get('execution_time', 'N/A')} seconds\n")
-            f.write(f"Number of steps: {result.get('num_steps', 'N/A')}\n")
+            if merged_sources:
+                f.write("SOURCES:\n")
+                for idx_s, url in enumerate(merged_sources, 1):
+                    f.write(f"  [{idx_s}] {url}\n")
+                f.write("\n")
+            f.write(
+                f"Execution time: {result.get('execution_time', 'N/A')}s | "
+                f"Tool steps: {result.get('num_steps', 'N/A')}\n"
+            )
+            f.write("=" * 80 + "\n\n")
 
     logger.info("Results written to: %s", output_file)
 
 
-def build_tool_manager(cfg: Config, allow_code: Optional[bool] = None) -> ToolManager:
+def build_tool_manager(
+    cfg: Config,
+    allow_code: Optional[bool] = None,
+    code_approval_callback: Optional[Callable[[str], bool]] = None,
+) -> ToolManager:
     """Build a ToolManager wired with configured timeouts, output limits, and safety flags."""
     use_code = cfg.allow_code_execution if allow_code is None else allow_code
 
@@ -126,11 +223,18 @@ def build_tool_manager(cfg: Config, allow_code: Optional[bool] = None) -> ToolMa
                 max_length=cfg.max_tool_output_length,
             )
         )
-    if use_code:
+    tool_manager.register_tool(
+        TabularDataTool(
+            timeout=cfg.web_request_timeout,
+            max_length=cfg.max_tool_output_length,
+        )
+    )
+    if use_code or code_approval_callback is not None:
         tool_manager.register_tool(
             CodeExecutorTool(
                 timeout=cfg.code_execution_timeout,
                 max_output_length=cfg.max_tool_output_length,
+                approval_callback=None if use_code else code_approval_callback,
             )
         )
     tool_manager.register_tool(
@@ -222,6 +326,7 @@ def initialize_agent(
     switch_callback: Optional[Callable[[str, str], None]] = None,
     warn_callback: Optional[Callable[[str], None]] = None,
     cfg: Optional[Config] = None,
+    code_approval_callback: Optional[Callable[[str], bool]] = None,
 ) -> ReActAgent:
     """
     Initialize the sequential ReAct agent with LLM fallback chain and configured tools.
@@ -246,7 +351,11 @@ def initialize_agent(
             switch_callback=switch_callback,
             warn_callback=warn_callback,
         ),
-        tool_manager=build_tool_manager(active_cfg, allow_code=allow_code),
+        tool_manager=build_tool_manager(
+            active_cfg,
+            allow_code=allow_code,
+            code_approval_callback=code_approval_callback,
+        ),
         max_iterations=active_cfg.max_iterations,
         max_tool_output_length=active_cfg.max_tool_output_length,
     )
@@ -258,6 +367,7 @@ def initialize_parallel_agent(
     switch_callback: Optional[Callable[[str, str], None]] = None,
     warn_callback: Optional[Callable[[str], None]] = None,
     cfg: Optional[Config] = None,
+    code_approval_callback: Optional[Callable[[str], bool]] = None,
 ) -> ParallelResearchAgent:
     """Initialize the parallel fan-out research agent with LLM fallback chain and configured tools."""
     active_cfg = cfg or Config()
@@ -270,8 +380,13 @@ def initialize_parallel_agent(
             switch_callback=switch_callback,
             warn_callback=warn_callback,
         ),
-        tool_manager=build_tool_manager(active_cfg, allow_code=allow_code),
+        tool_manager=build_tool_manager(
+            active_cfg,
+            allow_code=allow_code,
+            code_approval_callback=code_approval_callback,
+        ),
         sub_iterations=active_cfg.sub_iterations,
+        max_tool_output_length=active_cfg.max_tool_output_length,
     )
 
 

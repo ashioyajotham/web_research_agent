@@ -36,6 +36,19 @@ Use this tool when:
 - Changing research direction after a dead end
 """
 
+    @property
+    def parameters_schema(self) -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "thought": {
+                    "type": "string",
+                    "description": "Structured reasoning, plan decomposition, or entity constraint verification.",
+                }
+            },
+            "required": ["thought"],
+        }
+
     def execute(self, thought: str) -> str:
         # Return a neutral confirmation — the value is in the reasoning, not the result
         return "Reasoning recorded. Proceed with your next action."

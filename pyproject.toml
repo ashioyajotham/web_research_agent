@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "web-research-agent"
-version = "2.5.1"
-description = "ReAct agent that searches, scrapes, and reasons across the web — Gemini-powered with model fallback chain"
+version = "3.0.0"
+description = "Autonomous web research agent with native function calling, adaptive parallel deep research, and model fallback chain"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
@@ -28,7 +28,7 @@ keywords = [
     "information-retrieval"
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
@@ -38,6 +38,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
@@ -45,7 +46,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "google-generativeai>=0.8.0",
+    "google-genai>=1.0.0",
     "requests>=2.32.0",
     "beautifulsoup4>=4.12.0",
     "html2text>=2024.2.0",

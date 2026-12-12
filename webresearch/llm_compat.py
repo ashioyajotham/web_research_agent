@@ -1,5 +1,5 @@
 """
-OpenAI-compatible LLM interface.
+OpenAI-compatible LLM interface with native function calling support.
 
 Covers any provider that exposes the OpenAI chat-completions API shape:
   - Groq          (https://api.groq.com/openai/v1)
@@ -7,13 +7,16 @@ Covers any provider that exposes the OpenAI chat-completions API shape:
   - DeepSeek      (https://api.deepseek.com/v1)
   - Ollama local  (http://localhost:11434/v1)
 
-Requires the `openai` package:  pip install openai
+Requires the `openai` package:  pip install "web-research-agent[providers]"
 """
 
+import json
 import logging
 import re
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+
+from .llm import LLMResponse, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +33,6 @@ def openai_available() -> bool:
     return _OPENAI_AVAILABLE
 
 
-# Well-known provider presets: (base_url, display_name, recommended_model)
 PROVIDERS = {
     "groq": (
         "https://api.groq.com/openai/v1",
@@ -78,10 +80,11 @@ def _is_rate_limit_error(exc: Exception) -> bool:
 
 class OpenAICompatibleLLMInterface:
     """
-    Thin wrapper around any OpenAI-compatible chat-completions endpoint.
-    Exposes the same .generate() interface as LLMInterface so it can be
-    used interchangeably inside ModelFallbackChain.
+    Wrapper around any OpenAI-compatible chat-completions endpoint supporting
+    both `.generate()` and structured native function calling via `.generate_turn()`.
     """
+
+    supports_native_tools: bool = True
 
     def __init__(
         self,
@@ -94,7 +97,7 @@ class OpenAICompatibleLLMInterface:
         if not _OPENAI_AVAILABLE:
             raise ImportError(
                 "The 'openai' package is required for non-Gemini providers. "
-                "Install it with:  pip install openai"
+                'Install it with:  pip install "web-research-agent[providers]"'
             )
         self.model_name = model_name
         self.provider_name = provider_name or base_url
@@ -104,7 +107,6 @@ class OpenAICompatibleLLMInterface:
 
     @staticmethod
     def _parse_retry_after(err_str: str) -> Optional[float]:
-        """Extract retry-after seconds from a 429 error string if present."""
         m = re.search(r"try again in\s+([\d.]+)s", err_str, re.IGNORECASE)
         if m:
             return float(m.group(1)) + 1.0
@@ -113,25 +115,134 @@ class OpenAICompatibleLLMInterface:
             return float(m.group(1)) + 1.0
         return None
 
-    def generate(
+    @staticmethod
+    def _build_openai_tools(
+        tool_schemas: Optional[List[Dict[str, Any]]],
+    ) -> Optional[List[Dict[str, Any]]]:
+        if not tool_schemas:
+            return None
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": s["name"],
+                    "description": s["description"],
+                    "parameters": s["parameters"],
+                },
+            }
+            for s in tool_schemas
+        ]
+
+    @staticmethod
+    def _build_openai_messages(
+        messages: List[Dict[str, Any]],
+        system_instruction: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        oai_msgs: List[Dict[str, Any]] = []
+        if system_instruction:
+            oai_msgs.append({"role": "system", "content": system_instruction})
+
+        for msg in messages:
+            role = msg.get("role")
+            if role == "user":
+                oai_msgs.append({"role": "user", "content": str(msg.get("content", ""))})
+            elif role == "assistant":
+                tcs = msg.get("tool_calls") or []
+                content = msg.get("content") or msg.get("thought") or ""
+                if tcs:
+                    oai_msgs.append(
+                        {
+                            "role": "assistant",
+                            "content": str(content) if content else None,
+                            "tool_calls": [
+                                {
+                                    "id": tc.id or f"call_{i}",
+                                    "type": "function",
+                                    "function": {
+                                        "name": tc.name,
+                                        "arguments": json.dumps(tc.args or {}),
+                                    },
+                                }
+                                for i, tc in enumerate(tcs)
+                            ],
+                        }
+                    )
+                else:
+                    oai_msgs.append({"role": "assistant", "content": str(content)})
+            elif role == "tool":
+                oai_msgs.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(msg.get("tool_call_id") or "call_0"),
+                        "content": str(msg.get("content", "")),
+                    }
+                )
+        return oai_msgs
+
+    @staticmethod
+    def _parse_openai_response(response: Any) -> LLMResponse:
+        choice_msg = response.choices[0].message
+        text = (getattr(choice_msg, "content", None) or "").strip()
+        thought = (
+            getattr(choice_msg, "reasoning_content", None)
+            or getattr(choice_msg, "reasoning", None)
+            or ""
+        ).strip()
+
+        tool_calls: List[ToolCall] = []
+        raw_tcs = getattr(choice_msg, "tool_calls", None) or []
+        for idx, rtc in enumerate(raw_tcs):
+            fn = getattr(rtc, "function", None)
+            if not fn or not getattr(fn, "name", None):
+                continue
+            raw_args = getattr(fn, "arguments", None) or "{}"
+            try:
+                parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                if not isinstance(parsed_args, dict):
+                    parsed_args = {}
+            except Exception:
+                parsed_args = {}
+            tool_calls.append(
+                ToolCall(
+                    name=str(fn.name),
+                    args=parsed_args,
+                    id=str(getattr(rtc, "id", None) or f"call_{idx}"),
+                )
+            )
+
+        if tool_calls and text and not thought:
+            thought = text
+            text = ""
+
+        return LLMResponse(text=text, thought=thought, tool_calls=tool_calls)
+
+    def generate_turn(
         self,
-        prompt: str,
+        messages: List[Dict[str, Any]],
+        system_instruction: Optional[str] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
         retry_count: int = 3,
         stop: Optional[List[str]] = None,
-    ) -> str:
-        kwargs = {
+    ) -> LLMResponse:
+        oai_messages = self._build_openai_messages(messages, system_instruction)
+        oai_tools = self._build_openai_tools(tools)
+
+        kwargs: Dict[str, Any] = {
             "model": self.model_name,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": oai_messages,
             "temperature": self.temperature,
             "max_tokens": 4096,
         }
+        if oai_tools:
+            kwargs["tools"] = oai_tools
+            kwargs["tool_choice"] = "auto"
         if stop:
             kwargs["stop"] = stop
 
         for attempt in range(max(1, retry_count)):
             try:
                 response = self._client.chat.completions.create(**kwargs)
-                return response.choices[0].message.content or ""
+                return self._parse_openai_response(response)
 
             except Exception as e:
                 err = str(e).lower()
@@ -168,3 +279,18 @@ class OpenAICompatibleLLMInterface:
                     raise Exception(
                         f"[{self.provider_name}] {label} after {retry_count} attempts."
                     )
+
+        raise RuntimeError("Unreachable")
+
+    def generate(
+        self,
+        prompt: str,
+        retry_count: int = 3,
+        stop: Optional[List[str]] = None,
+    ) -> str:
+        turn = self.generate_turn(
+            messages=[{"role": "user", "content": prompt}],
+            retry_count=retry_count,
+            stop=stop,
+        )
+        return turn.text or turn.thought

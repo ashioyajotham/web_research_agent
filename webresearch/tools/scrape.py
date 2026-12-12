@@ -8,7 +8,7 @@ import logging
 import random
 import re
 import time
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 import html2text
@@ -42,39 +42,41 @@ _USER_AGENTS = [
 ]
 
 _CONTENT_SELECTORS = [
-    "main",
-    "article",
-    '[role="main"]',
-    "#content",
-    "#main-content",
-    "#main",
-    "#article",
-    "#story",
-    "#page-content",
-    ".content",
-    ".main-content",
+    # Most specific article-body selectors first (avoids outer <main> ticker/sidebar noise)
+    '[data-component="article-body"]',
+    '[data-testid="article-body"]',
+    '[data-module="ArticleBody"]',
+    ".RichTextArticleBody",
     ".article-body",
     ".article-content",
     ".article__body",
     ".article__content",
+    ".c-article-body",
+    ".l-article-body",
     ".post-content",
     ".post-body",
     ".entry-content",
     ".entry-body",
     ".story-body",
     ".story-content",
+    ".paywall-article",
+    "article",
+    ".container article",
+    ".wrapper article",
+    # Broader page containers as fallback
+    "#article",
+    "#story",
+    '[role="main"]',
+    "main",
+    "#main-content",
+    "#content",
+    "#main",
+    "#page-content",
+    ".main-content",
     ".body-content",
     ".page-content",
     ".text-content",
-    '[data-component="article-body"]',
-    '[data-testid="article-body"]',
-    '[data-module="ArticleBody"]',
-    ".c-article-body",
-    ".l-article-body",
-    ".RichTextArticleBody",
-    ".paywall-article",
-    ".container article",
-    ".wrapper article",
+    ".content",
 ]
 
 _AUTH_REDIRECT_PATTERNS = [
@@ -167,6 +169,27 @@ Main text content, compact markdown tables, and relevant downloadable/subpage li
 Note: For PDF files use pdf_extract. For JS-only SPA shells use scrape_js.
 """
 
+    @property
+    def parameters_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Full http/https URL of the web page to fetch.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "Optional character offset (0-based) to continue reading a truncated page.",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Optional keyword or phrase to search within the page and return matching windows.",
+                },
+            },
+            "required": ["url"],
+        }
+
     def execute(
         self,
         url: str,
@@ -211,8 +234,12 @@ Note: For PDF files use pdf_extract. For JS-only SPA shells use scrape_js.
 
         encoding = response.encoding
         if not encoding or encoding.upper() in ("ISO-8859-1", "LATIN-1"):
-            encoding = response.apparent_encoding or "utf-8"
-        text_body = raw_bytes.decode(encoding, errors="replace")
+            try:
+                text_body = raw_bytes.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text_body = raw_bytes.decode("latin-1", errors="replace")
+        else:
+            text_body = raw_bytes.decode(encoding, errors="replace")
 
         if "text/plain" in content_type:
             return self._slice_or_query(text_body, url, offset=offset_val, query=query)
@@ -224,8 +251,13 @@ Note: For PDF files use pdf_extract. For JS-only SPA shells use scrape_js.
                 query=query,
             )
         if "text/csv" in content_type or url.lower().split("?", 1)[0].endswith(".csv"):
+            csv_tip = (
+                f'Tip: Use `tabular_data` with {{"url": "{url}"}} to inspect columns, filter, and sort across all rows.\n\n'
+                if len(text_body) > self.max_length
+                else ""
+            )
             return self._slice_or_query(
-                f"CSV content from {url}:\n\n{text_body}",
+                f"CSV content from {url}:\n\n{csv_tip}{text_body}",
                 url,
                 offset=offset_val,
                 query=query,
@@ -260,9 +292,9 @@ Note: For PDF files use pdf_extract. For JS-only SPA shells use scrape_js.
 
                     if response.status_code in (401, 403):
                         return (
-                            f"Skipped (requires login): {url} returned {response.status_code}. "
-                            "This page is paywalled or requires authentication. "
-                            "Search for a different source covering the same content."
+                            f"Skipped (HTTP {response.status_code} blocked/auth): {url}. "
+                            "This site blocked automated requests or is paywalled. "
+                            "Pick a different URL from your search results (or try `scrape_js` if available)."
                         )
                     if response.status_code == 406:
                         return (
@@ -356,7 +388,19 @@ Note: For PDF files use pdf_extract. For JS-only SPA shells use scrape_js.
             soup = BeautifulSoup(html_content, "html.parser")
 
             for tag in soup(
-                ["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe", "svg"]
+                [
+                    "script",
+                    "style",
+                    "nav",
+                    "footer",
+                    "header",
+                    "aside",
+                    "noscript",
+                    "iframe",
+                    "svg",
+                    "button",
+                    "dialog",
+                ]
             ):
                 tag.decompose()
 

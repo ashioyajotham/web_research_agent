@@ -10,7 +10,7 @@ import logging
 import tempfile
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -53,9 +53,11 @@ class PDFExtractTool(Tool):
 Parameters:
 - url (str, required): The URL of the PDF file
 - pages (str, optional): Page range to extract, e.g. "1-5" or "12,14" or "all" (default: "all")
+- query (str, optional): Keyword/phrase (e.g. "balance sheet", "methodology") to scan the PDF and extract ONLY matching pages/tables in one call
 
 Returns:
-Extracted text and tables with total page count in the header.
+Extracted text and tables with page numbers and total page count in the header.
+Tip: On large PDFs (>15 pages), pass `query="target term"` to jump straight to the exact pages containing that table instead of guessing page ranges.
 """
 
     @staticmethod
@@ -120,7 +122,28 @@ Extracted text and tables with total page count in the header.
             pass
         return data
 
-    def execute(self, url: str, pages: str = "all") -> str:
+    @property
+    def parameters_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Full http/https URL of the PDF document.",
+                },
+                "pages": {
+                    "type": "string",
+                    "description": 'Page selection such as "1-5", "12,14", or "all" (default: "all").',
+                },
+                "query": {
+                    "type": "string",
+                    "description": 'Optional keyword or phrase (e.g. "operating income") to scan the PDF and extract only pages containing matches.',
+                },
+            },
+            "required": ["url"],
+        }
+
+    def execute(self, url: str, pages: str = "all", query: Optional[str] = None) -> str:
         if not pdfplumber_available:
             return "Error: pdfplumber is not installed. Install it with: pip install pdfplumber"
 
@@ -136,7 +159,7 @@ Extracted text and tables with total page count in the header.
             fetched = self._fetch_pdf_bytes(url)
             if isinstance(fetched, str):
                 return fetched
-            return self._extract(io.BytesIO(fetched), url, pages)
+            return self._extract(io.BytesIO(fetched), url, pages, query=query)
         except requests.exceptions.Timeout:
             return f"Error: Request timed out after {self.timeout}s for: {url}"
         except requests.exceptions.RequestException as e:
@@ -200,13 +223,47 @@ Extracted text and tables with total page count in the header.
             lines.append("| " + " | ".join(r) + " |")
         return "\n".join(lines)
 
-    def _extract(self, pdf_bytes: io.BytesIO, url: str, pages_str: str) -> str:
+    def _extract(
+        self,
+        pdf_bytes: io.BytesIO,
+        url: str,
+        pages_str: str,
+        query: Optional[str] = None,
+    ) -> str:
         with pdfplumber.open(pdf_bytes) as pdf:
             total = len(pdf.pages)
             if total == 0:
                 return f"PDF: {url}\nTotal pages: 0 (empty PDF)"
 
             page_indices = self._parse_page_range(pages_str, total)
+            query_clean = (query or "").strip()
+            matched_page_nums: List[int] = []
+
+            if query_clean:
+                terms = [t.lower() for t in query_clean.split() if len(t) >= 2] or [
+                    query_clean.lower()
+                ]
+                all_term_hits: List[int] = []
+                any_term_hits: List[int] = []
+                for idx in page_indices:
+                    raw_txt = (pdf.pages[idx].extract_text() or "").lower()
+                    if not raw_txt:
+                        continue
+                    if query_clean.lower() in raw_txt or all(t in raw_txt for t in terms):
+                        all_term_hits.append(idx)
+                    elif any(t in raw_txt for t in terms):
+                        any_term_hits.append(idx)
+
+                selected = all_term_hits if all_term_hits else any_term_hits
+                if not selected:
+                    return (
+                        f"PDF: {url}\nTotal pages: {total}\n"
+                        f"No pages matched query {query_clean!r} in the requested range. "
+                        'Try a broader single keyword (e.g. "emissions" or "Scope") or inspect TOC pages="1-5".'
+                    )
+                page_indices = selected
+                matched_page_nums = [i + 1 for i in selected]
+
             sections: List[str] = []
             char_count = 0
             last_page_extracted = page_indices[0] + 1
@@ -255,9 +312,14 @@ Extracted text and tables with total page count in the header.
                     stopped_early = True
                     break
 
+            match_info = (
+                f"  |  Query {query_clean!r} matched {len(matched_page_nums)} page(s): {matched_page_nums[:15]}"
+                if matched_page_nums
+                else ""
+            )
             header = (
                 f"PDF: {url}\n"
-                f"Total pages: {total}  |  Extracted through page {last_page_extracted} of {total}\n"
+                f"Total pages: {total}  |  Extracted through page {last_page_extracted} of {total}{match_info}\n"
                 + "=" * 80
             )
             result = header + "\n" + "\n".join(sections)

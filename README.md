@@ -87,7 +87,7 @@ Optional fallback providers (used if Gemini quota is exhausted):
 - **OpenRouter API key** — multi-model routing
 - **Ollama base URL** — local model serving
 
-Keys can be reconfigured at any time from the `[6] reconfigure keys` menu option.
+Keys can be reconfigured at any time from the `[6] configuration` menu option (input is hidden on screen while pasting).
 
 ---
 
@@ -112,7 +112,7 @@ Menu options:
 | `[7]` | Clear conversation memory |
 | `[q]` | Exit |
 
-The live research panel shows a spinner, elapsed time, and contextual progress phrases keyed to the current tool in use (searching / scraping / running code / writing file). Phrases rotate every 6 seconds so they're readable without flickering.
+The live research panel shows a spinner, elapsed time, and contextual progress phrases keyed to the current tool in use (searching / scraping / reading PDFs / analyzing CSVs / running code). Phrases rotate every ~3 seconds with zero added latency, and you can also type a question directly at the `❯` menu prompt without pressing `[1]` first.
 
 **Multi-line queries** are supported in both `[1]` and `[2]` modes. End your first line with `:` to enter continuation mode — subsequent lines are collected until you press Enter on a blank line:
 
@@ -133,12 +133,14 @@ Single-line queries work exactly as before — type and press Enter once.
 # Single query (headless)
 webresearch "Find the COO of the organization that mediated US-China AI talks in Geneva in 2023"
 
-# Parallel deep research (headless)
-webresearch --deep "Compare 2023 Scope 1+2 emissions disclosures across EU automakers"
+# Machine-readable JSON output (for pipelines, scripts, and CI)
+webresearch --json "Find the COO of the organization that mediated US-China AI talks in Geneva in 2023"
 
-# Batch task file
-webresearch --batch tasks.txt -o results.txt -v
-# (or: python -m webresearch.main tasks.txt -o results.txt -v)
+# Adaptive parallel deep research with model/iteration overrides
+webresearch --deep --model gemini-2.5-flash --max-iterations 20 "Compare 2023 Scope 1+2 emissions disclosures across EU automakers"
+
+# Batch task file (extension-aware: .md for Markdown readers, .json for pipelines, .txt for clean plain text)
+webresearch --batch tasks.txt -o results.md
 
 # Opt in to local Python subprocess execution (`execute_code` tool)
 webresearch --allow-code "Compute the CAGR from 1420 to 985 over 4 years"
@@ -176,23 +178,26 @@ Thought → Action → Observation → [repeat] → Final Answer
 
 ```
 webresearch/
-├── agent.py           # ReAct loop, step parsing, sliding-window prompt history
-├── llm.py             # Gemini LLM interface
-├── llm_compat.py      # OpenAI-compatible interface (Groq, OpenRouter, Ollama)
-├── llm_chain.py       # Model fallback chain with thread-safe provider rotation
-├── config.py          # Configuration (env vars + keyring)
+├── agent.py           # Native multi-turn function-calling loop + text-ReAct fallback
+├── llm.py             # Gemini google-genai SDK interface (native tools + thinking parts)
+├── llm_compat.py      # OpenAI-compatible native tools interface (Groq, OpenRouter, Ollama)
+├── llm_chain.py       # Fast-fail model fallback chain across multi-turn tool sessions
+├── parallel.py        # Adaptive Deep Research: Decompose → Workers (shared cache) → Evaluator → Synthesize
+├── cli.py             # Headless CLI dispatcher (--json, --deep, --batch) & session controller
+├── tui.py             # Rich interactive terminal UI panels, status boards, and log viewer
+├── config.py          # Lazy configuration (keyring-first + env fallback)
 ├── credentials.py     # Keyring-backed secure credential storage
-├── memory.py          # Conversation memory (within-session Q&A context)
-├── parallel.py        # Parallel deep research: decomposes task → fan-out → synthesize
+├── memory.py          # Within-session multi-turn Q&A memory
 └── tools/
-    ├── base.py        # Tool abstract base class
-    ├── think.py       # Reasoning scratchpad — no external call, pure planning/verification
-    ├── search.py      # Serper.dev web search
-    ├── scrape.py      # HTTP + BeautifulSoup; tables → markdown, encoding fix, 5xx retry
-    ├── pdf.py         # pdfplumber PDF extraction with table parsing and page targeting
-    ├── browser.py     # Playwright JS-rendered scraping
-    ├── code_executor.py  # Sandboxed Python subprocess
-    └── file_ops.py    # Read/write for cross-step data persistence
+    ├── base.py        # Tool ABC with automatic JSON Schema signature introspection
+    ├── search.py      # Serper.dev web search + Yahoo HTML quota fallback
+    ├── scrape.py      # Pooled HTTP + BS4; compact tables, link preservation, offset/query pagination
+    ├── pdf.py         # pdfplumber extraction with temp caching, early-exit, and keyword page search
+    ├── tabular.py     # Safe pure-stdlib CSV/TSV inspector (filter, numeric sort, running maxima)
+    ├── browser.py     # Persistent thread-local Playwright headless Chromium scraper
+    ├── code_executor.py  # Opt-in Python subprocess runner (--allow-code)
+    ├── file_ops.py    # Path-confined agent_workspace/ read/write persistence
+    └── think.py       # Reasoning scratchpad for text-only fallback models
 ```
 
 ### The Think Tool and the ReAct Reasoning Gap
@@ -314,7 +319,7 @@ The scraper handles several failure modes that would otherwise silently waste it
 The `pdf_extract` tool downloads and parses PDFs using `pdfplumber`:
 
 - Tables extracted as aligned grids with exact cell values (not OCR text)
-- `pages="12-18"` parameter lets the agent target specific page ranges once it knows the document structure
+- `pages="12-18"` or `query="Scope 1"` parameters let the agent jump directly to matching pages/tables in 150+ page reports in a single call instead of guessing page ranges
 - Total page count shown in output header so the agent can navigate large documents
 - Handles login-wall redirects (server returns HTML instead of PDF)
 
@@ -387,8 +392,9 @@ All settings can be overridden with environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MAX_ITERATIONS` | `15` | ReAct loop iterations before forced termination |
-| `MAX_TOOL_OUTPUT_LENGTH` | `3000` | Characters of observation fed back to LLM |
+| `MAX_ITERATIONS` | `20` | ReAct loop iterations before graceful full-context synthesis (with a 2-turn budget notice) |
+| `SUB_ITERATIONS` | `10` | Per-worker iterations in Deep Research mode |
+| `MAX_TOOL_OUTPUT_LENGTH` | `8000` | Characters of observation fed back to LLM |
 | `TEMPERATURE` | `0.1` | LLM temperature; lower = more deterministic |
 | `MODEL_NAME` | `gemini-2.5-flash` | Primary model identifier |
 | `WEB_REQUEST_TIMEOUT` | `30` | Seconds before HTTP request timeout |

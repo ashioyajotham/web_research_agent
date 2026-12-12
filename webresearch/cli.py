@@ -1,9 +1,10 @@
 """
-CLI and interactive TUI for Web Research Agent.
+CLI controller and entry point for Web Research Agent (v3.0).
 
-Supports both headless command-line execution (`webresearch "query"`,
-`webresearch --deep "query"`, `webresearch --batch tasks.txt`) and the
-interactive terminal UI (`webresearch`).
+Supports:
+- Headless CLI execution (`webresearch "query"`, `--deep`, `--batch`, `--json`,
+  `--model`, `--max-iterations`, `--allow-code`)
+- Interactive terminal UI (`webresearch`), delegating Rich views to `webresearch.tui`.
 """
 
 import argparse
@@ -12,20 +13,19 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import pyfiglet
 from rich.console import Console
 from rich.live import Live
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.rule import Rule
-from rich.spinner import Spinner
+from rich.syntax import Syntax
 from rich.table import Table
-from rich.text import Text
 
 try:
     import questionary
@@ -50,22 +50,23 @@ from webresearch.main import (
     write_results,
 )
 from webresearch.memory import ConversationMemory
+from webresearch.tui import (
+    THEME,
+    CleanPrompt,
+    ResearchPanel,
+    extract_and_deduplicate_sources,
+    make_deep_status_board,
+    mrow,
+    print_banner,
+    print_result_block,
+    print_status_bar,
+    print_usage_banner,
+    show_menu,
+    suppress_stream_logs,
+    view_logs_screen,
+)
 
 console = Console()
-
-THEME = "steel_blue1"
-TAGLINE = "autonomous multi-step web research · ReAct loop with model fallback"
-
-PHRASES: Dict[str, List[str]] = {
-    "search": ["Searching web index...", "Querying search results...", "Scanning sources..."],
-    "scrape_js": ["Rendering page in headless browser...", "Extracting dynamic DOM..."],
-    "scrape": ["Fetching page content...", "Extracting article & tables...", "Parsing source HTML..."],
-    "pdf": ["Extracting PDF pages & tables...", "Parsing PDF document..."],
-    "code": ["Executing Python snippet...", "Running calculation..."],
-    "file": ["Reading/writing workspace file...", "Updating workspace artifact..."],
-    "think": ["Evaluating evidence & planning next step...", "Verifying entity constraints..."],
-    "default": ["Reasoning...", "Processing observation..."],
-}
 
 logging.getLogger().setLevel(logging.WARNING)
 
@@ -73,147 +74,11 @@ _session = ConversationMemory(max_pairs=5)
 _session_queries: int = 0
 _session_steps: int = 0
 _cli_allow_code: Optional[bool] = None
-
-
-def _phrase(action: Optional[str], step: int) -> str:
-    """Pick a stable status phrase keyed to the current tool action and step index."""
-    key = "default"
-    if action:
-        low = action.lower()
-        for k in ("scrape_js", "search", "scrape", "pdf", "code", "file", "think"):
-            if k in low:
-                key = k
-                break
-    pool = PHRASES[key]
-    return pool[step % len(pool)]
-
-
-class ResearchPanel:
-    """Dynamic Rich renderable for live ReAct loop — spinner, elapsed, thought/action."""
-
-    def __init__(self, query: str, max_iterations: int, start_time: float):
-        self.query = query
-        self.max_iterations = max_iterations
-        self.start_time = start_time
-        self.iteration = 0
-        self.current_thought: Optional[str] = None
-        self.current_action: Optional[str] = None
-        self.current_action_input: Optional[Dict] = None
-        self.current_obs_len: int = 0
-        self.done = False
-        self._spinner = Spinner("arc", style=THEME)
-
-    def update(self, iteration: int, step: Any) -> None:
-        self.iteration = iteration
-        self.current_thought = step.thought
-        self.current_action = step.action
-        self.current_action_input = step.action_input
-        self.current_obs_len = len(step.observation or "")
-
-    def _action_preview(self) -> str:
-        if not self.current_action:
-            return "—"
-        tool = self.current_action
-        inp = self.current_action_input or {}
-        preview = (
-            inp.get("url")
-            or inp.get("query")
-            or inp.get("path")
-            or next(iter(inp.values()), None)
-        )
-        if preview and isinstance(preview, str):
-            short = (preview[:50] + "…") if len(preview) > 50 else preview
-            return f"[bold yellow]{tool}[/bold yellow]  [dim]→[/dim]  {short}"
-        return f"[bold yellow]{tool}[/bold yellow]"
-
-    def __rich__(self) -> Panel:
-        elapsed = time.time() - self.start_time
-        phrase = _phrase(self.current_action, self.iteration)
-
-        grid = Table.grid(padding=(0, 1))
-        grid.add_column(style="dim", min_width=11, max_width=11)
-        grid.add_column(style="white", ratio=1)
-
-        q = (self.query[:62] + "…") if len(self.query) > 62 else self.query
-        grid.add_row("query", f"[bold]{q}[/bold]")
-
-        iter_str = f"[bold {THEME}]{self.iteration}[/bold {THEME}][dim] / {self.max_iterations}[/dim]"
-        elapsed_str = f"[yellow]{elapsed:.0f}s[/yellow]"
-        grid.add_row("iteration", f"{iter_str}    elapsed  {elapsed_str}")
-        grid.add_row("", "")
-
-        if self.done:
-            grid.add_row("[bold green]✓[/bold green]", "[bold green]complete[/bold green]")
-        else:
-            spin_frame = self._spinner.render(time.time())
-            grid.add_row(spin_frame, f"[dim italic]{phrase}[/dim italic]")
-
-        grid.add_row("", "")
-
-        if self.current_thought:
-            t = (
-                self.current_thought[:64] + "…"
-                if len(self.current_thought) > 64
-                else self.current_thought
-            )
-            grid.add_row("thought", f"[white]{t}[/white]")
-
-        grid.add_row("action", self._action_preview())
-
-        if self.current_obs_len:
-            grid.add_row("status", f"[dim]received {self.current_obs_len:,} chars[/dim]")
-        elif self.iteration > 0 and not self.done:
-            grid.add_row("status", f"[dim {THEME}]running…[/dim {THEME}]")
-
-        return Panel(
-            grid,
-            title="[dim]─── research in progress[/dim]",
-            border_style=THEME,
-            padding=(0, 1),
-        )
-
-
-# ─── Banner & Status ─────────────────────────────────────────────────────────
-
-
-def print_banner() -> None:
-    try:
-        raw = pyfiglet.figlet_format("WEB RESEARCH", font="small_slant")
-    except pyfiglet.FontNotFound:
-        raw = pyfiglet.figlet_format("WEB RESEARCH", font="slant")
-    lines = [ln for ln in raw.split("\n") if ln.strip()]
-    console.print()
-    for line in lines:
-        console.print(line, style=f"bold {THEME}")
-    console.print(Text(TAGLINE, style=f"italic dim {THEME}"), justify="center")
-    console.print()
-
-
-def print_status_bar(cfg_dict: dict) -> None:
-    """One-line config summary: ✓ config loaded · model · serper · vX.Y.Z"""
-    model = Config().model_name
-    extras = [
-        k.lower().replace("_api_key", "").replace("_base_url", "")
-        for k in OPTIONAL_CREDENTIALS
-        if cfg_dict.get(k)
-    ]
-
-    dot = "  ·  "
-    line = Text()
-    line.append("  ✓  config loaded", style="green")
-    line.append(dot, style="dim")
-    line.append(model, style=f"bold {THEME}")
-    line.append(dot, style="dim")
-    line.append("serper", style="green")
-    for extra in extras:
-        line.append(dot, style="dim")
-        line.append(extra, style="dim")
-    line.append(dot, style="dim")
-    line.append(f"v{VERSION}", style="dim")
-
-    console.print(line)
-    console.print(Rule(style=THEME))
-    console.print()
+_cli_model_override: Optional[str] = None
+_cli_max_iterations_override: Optional[int] = None
+_session_code_approved: bool = False
+_active_live: Optional[Live] = None
+_approval_lock = threading.Lock()
 
 
 # ─── Configuration & Credentials ─────────────────────────────────────────────
@@ -258,15 +123,14 @@ def agent_settings() -> None:
 
 
 def configure() -> dict:
-    """Configuration hub — routes to API key setup or agent settings."""
     console.print(Rule("[dim]configuration[/dim]", style=THEME))
     console.print()
-    _mrow("a", "api keys", "gemini · serper · fallback providers")
-    _mrow("b", "agent settings", "log level · quiet fallback")
-    _mrow("x", "back")
+    mrow(console, "a", "api keys", "gemini · serper · fallback providers")
+    mrow(console, "b", "agent settings", "log level · quiet fallback")
+    mrow(console, "x", "back")
     console.print()
 
-    choice = Prompt.ask("[green]❯[/green]", choices=["a", "b", "x"], show_choices=False)
+    choice = CleanPrompt.ask("[green]❯[/green]", choices=["a", "b", "x"], show_choices=False)
     console.print()
     if choice == "a":
         return setup_api_keys()
@@ -289,7 +153,11 @@ def _prompt_required_key(idx: int, title: str, url_hint: str, env_key: str) -> s
     if existing:
         console.print(f"   [dim]Current value: {_mask_secret(existing)}[/dim]")
     while True:
-        suffix = " [dim](hidden · Enter to keep existing)[/dim]" if existing else " [dim](hidden)[/dim]"
+        suffix = (
+            " [dim](hidden · Enter to keep existing)[/dim]"
+            if existing
+            else " [dim](hidden)[/dim]"
+        )
         val = Prompt.ask(
             f"   [green]Enter {title}[/green]{suffix}",
             default="",
@@ -370,27 +238,42 @@ def setup_api_keys() -> dict:
     )
     console.print()
     cfg_out["SERPER_API_KEY"] = _prompt_required_key(
-        2, "Serper API Key", "https://serper.dev  [dim](free tier: 2,500 searches/month)[/dim]", "SERPER_API_KEY"
+        2,
+        "Serper API Key",
+        "https://serper.dev  [dim](free tier: 2,500 searches/month)[/dim]",
+        "SERPER_API_KEY",
     )
 
     groq = _prompt_optional_key(
-        3, "Groq API Key", "optional — first LLM fallback",
-        "Get yours at: https://console.groq.com", "GROQ_API_KEY", cleared_keys
+        3,
+        "Groq API Key",
+        "optional — first LLM fallback",
+        "Get yours at: https://console.groq.com",
+        "GROQ_API_KEY",
+        cleared_keys,
     )
     if groq:
         cfg_out["GROQ_API_KEY"] = groq
 
     openrouter = _prompt_optional_key(
-        4, "OpenRouter API Key", "optional — second LLM fallback",
-        "Get yours at: https://openrouter.ai", "OPENROUTER_API_KEY", cleared_keys
+        4,
+        "OpenRouter API Key",
+        "optional — second LLM fallback",
+        "Get yours at: https://openrouter.ai",
+        "OPENROUTER_API_KEY",
+        cleared_keys,
     )
     if openrouter:
         cfg_out["OPENROUTER_API_KEY"] = openrouter
 
     ollama = _prompt_optional_key(
-        5, "Ollama Base URL", "optional — local LLM fallback",
+        5,
+        "Ollama Base URL",
+        "optional — local LLM fallback",
         "Default when Ollama is running locally: http://localhost:11434/v1",
-        "OLLAMA_BASE_URL", cleared_keys, mask=False
+        "OLLAMA_BASE_URL",
+        cleared_keys,
+        mask=False,
     )
     if ollama:
         cfg_out["OLLAMA_BASE_URL"] = ollama
@@ -446,14 +329,14 @@ def check_config(interactive: bool = True) -> dict:
 
     if not interactive:
         raise ValueError(
-            "Missing GEMINI_API_KEY or SERPER_API_KEY. Set environment variables or run `webresearch` interactively to configure."
+            "Missing GEMINI_API_KEY or SERPER_API_KEY. Set credentials in keyring/env or run `webresearch` interactively."
         )
 
     console.print("[bold yellow]Configuration not found. Starting setup...[/bold yellow]\n")
     return setup_api_keys()
 
 
-# ─── History ─────────────────────────────────────────────────────────────────
+# ─── History & Trace Helpers ─────────────────────────────────────────────────
 
 
 def get_history_path() -> Path:
@@ -541,52 +424,6 @@ def view_history() -> None:
             _run_query(shown[int(choice) - 1]["query"])
 
 
-# ─── Agent Initialization Wrappers ───────────────────────────────────────────
-
-
-def _make_callbacks(cfg: Config):
-    def _on_switch(from_name: str, to_name: str) -> None:
-        if not cfg.quiet_fallback:
-            console.print(
-                f"\n[bold yellow]Rate limit reached on {from_name}. "
-                f"Switching to {to_name}...[/bold yellow]\n"
-            )
-
-    def _on_warn(msg: str) -> None:
-        console.print(f"[bold yellow]Warning:[/bold yellow] {msg}")
-
-    return _on_switch, _on_warn
-
-
-def initialize_agent(allow_code: Optional[bool] = None):
-    """Initialize the sequential ReAct agent via the shared package factory."""
-    cfg = Config()
-    on_switch, on_warn = _make_callbacks(cfg)
-    effective_allow_code = _cli_allow_code if allow_code is None else allow_code
-    return _factory_initialize_agent(
-        allow_code=effective_allow_code,
-        switch_callback=on_switch,
-        warn_callback=on_warn,
-        cfg=cfg,
-    )
-
-
-def initialize_parallel_agent(allow_code: Optional[bool] = None):
-    """Initialize the parallel fan-out research agent via the shared package factory."""
-    cfg = Config()
-    on_switch, on_warn = _make_callbacks(cfg)
-    effective_allow_code = _cli_allow_code if allow_code is None else allow_code
-    return _factory_initialize_parallel_agent(
-        allow_code=effective_allow_code,
-        switch_callback=on_switch,
-        warn_callback=on_warn,
-        cfg=cfg,
-    )
-
-
-# ─── Trace & Result Helpers ──────────────────────────────────────────────────
-
-
 def _save_trace(query: str, answer: str, trace: list, duration: float, mode: str = "query") -> None:
     try:
         logs_dir = Path.home() / ".webresearch" / "logs"
@@ -607,7 +444,7 @@ def _save_trace(query: str, answer: str, trace: list, duration: float, mode: str
         pass
 
 
-def _extract_sources(trace: list) -> list:
+def _extract_sources(trace: list) -> List[str]:
     """Return deduplicated primary URLs visited via scrape / scrape_js / pdf_extract."""
     visited: List[str] = []
     seen: set = set()
@@ -615,7 +452,7 @@ def _extract_sources(trace: list) -> list:
     for step in trace:
         action = step.get("action", "")
         action_input = step.get("action_input") or {}
-        if action in ("scrape", "scrape_js", "pdf_extract") and "url" in action_input:
+        if action in ("scrape", "scrape_js", "pdf_extract", "tabular_data") and "url" in action_input:
             url = str(action_input["url"]).strip()
             if url and url not in seen:
                 seen.add(url)
@@ -624,7 +461,6 @@ def _extract_sources(trace: list) -> list:
     if visited:
         return visited
 
-    # Fallback only if no URL was directly scraped (e.g. answered from search knowledge graph)
     for step in trace:
         obs = step.get("observation", "")
         for m in re.finditer(r'https?://[^\s\'"<>)\]]+', obs):
@@ -635,100 +471,252 @@ def _extract_sources(trace: list) -> list:
     return visited
 
 
-def _print_usage_banner() -> None:
-    try:
-        from webresearch.tools.search import _MONTHLY_LIMIT, get_monthly_usage
-        count = get_monthly_usage()
-        pct = count / _MONTHLY_LIMIT * 100
-        if pct < 70:
-            style, icon = "dim green", "●"
-        elif pct < 90:
-            style, icon = "bold yellow", "⚠"
-        else:
-            style, icon = "bold red", "⛔"
-        console.print(
-            f"[{style}]{icon} Serper API: {count}/{_MONTHLY_LIMIT} searches this month "
-            f"({pct:.0f}%)[/{style}]"
+# ─── Agent Initialization ────────────────────────────────────────────────────
+
+
+def _build_runtime_cfg(quiet: bool = False) -> Config:
+    cfg = Config()
+    if _cli_model_override:
+        cfg.model_name = _cli_model_override
+    if _cli_max_iterations_override is not None:
+        cfg.max_iterations = _cli_max_iterations_override
+    if quiet:
+        cfg.quiet_fallback = True
+    return cfg
+
+
+def _make_callbacks(cfg: Config, emit_console: bool = True):
+    def _on_switch(from_name: str, to_name: str) -> None:
+        if emit_console and not cfg.quiet_fallback:
+            console.print(
+                f"\n[bold yellow]Rate limit reached on {from_name}. "
+                f"Switching to {to_name}...[/bold yellow]\n"
+            )
+
+    def _on_warn(msg: str) -> None:
+        if emit_console:
+            console.print(f"[bold yellow]Warning:[/bold yellow] {msg}")
+
+    return _on_switch, _on_warn
+
+
+def _request_code_approval(code: str) -> bool:
+    """
+    Interactive human-in-the-loop approval gate for `execute_code` in TUI mode.
+    Pauses any active Rich Live spinner, displays the exact Python snippet,
+    and prompts [y]es / [n]o / [a]lways this session.
+    """
+    global _session_code_approved
+    with _approval_lock:
+        if _cli_allow_code or _session_code_approved or Config().allow_code_execution:
+            return True
+
+        live = _active_live
+        if live is not None:
+            live.stop()
+        try:
+            console.print()
+            console.print(
+                Panel(
+                    Syntax(code.strip(), "python", theme="monokai", line_numbers=True),
+                    title="[bold yellow]Agent requests Python execution[/bold yellow]",
+                    border_style="yellow",
+                    padding=(0, 1),
+                )
+            )
+            try:
+                ans = CleanPrompt.ask(
+                    "[yellow]Run this snippet?[/yellow] [dim]([bold]y[/bold]es / [bold]n[/bold]o / [bold]a[/bold]lways this session)[/dim]",
+                    choices=["y", "n", "a", "yes", "no", "always"],
+                    default="n",
+                    show_choices=False,
+                ).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                ans = "n"
+            console.print()
+
+            if ans in ("a", "always"):
+                _session_code_approved = True
+                return True
+            return ans in ("y", "yes")
+        finally:
+            if live is not None:
+                live.start()
+
+
+def _make_headless_code_guard() -> Tuple[Callable[[str], Any], List[str]]:
+    """Return a non-blocking approval callback that records blocked Python requests in headless mode."""
+    blocked: List[str] = []
+
+    def _decline(code: str) -> str:
+        with _approval_lock:
+            blocked.append(code)
+        return (
+            "Code execution is disabled in headless mode without --allow-code. "
+            "Do not retry execute_code; complete the answer analytically or with tabular_data."
         )
-    except Exception:
-        pass
+
+    return _decline, blocked
 
 
-def _print_result_block(
-    query: str,
-    answer: str,
-    trace: list,
-    duration: float,
-    n_steps: int,
-) -> None:
-    console.print()
-    for i, ln in enumerate(query.strip().splitlines()):
-        prefix = f"[{THEME}]>[/{THEME}]" if i == 0 else " "
-        console.print(f"  {prefix} {ln}")
-    console.print()
-
-    accent = (
-        "red"
-        if answer.startswith("⚠ Error:")
-        else "yellow"
-        if answer.startswith("⚠")
-        else "green"
+def initialize_agent(
+    allow_code: Optional[bool] = None,
+    quiet: bool = False,
+    interactive_approval: bool = False,
+    code_approval_callback: Optional[Callable[[str], Any]] = None,
+):
+    cfg = _build_runtime_cfg(quiet=quiet)
+    on_switch, on_warn = _make_callbacks(cfg, emit_console=not quiet)
+    effective_allow_code = _cli_allow_code if allow_code is None else allow_code
+    if effective_allow_code or cfg.allow_code_execution:
+        approval_cb = None
+    elif code_approval_callback is not None:
+        approval_cb = code_approval_callback
+    elif interactive_approval:
+        approval_cb = _request_code_approval
+    else:
+        approval_cb = None
+    return _factory_initialize_agent(
+        allow_code=effective_allow_code,
+        switch_callback=on_switch,
+        warn_callback=on_warn,
+        cfg=cfg,
+        code_approval_callback=approval_cb,
     )
-    for ln in answer.splitlines():
-        t = Text()
-        t.append("▌ ", style=f"bold {accent}")
-        t.append(ln)
-        console.print(t, soft_wrap=True)
-    console.print()
 
-    sources = _extract_sources(trace)
-    if sources:
-        console.print("  [dim]Sources[/dim]")
-        for i, url in enumerate(sources[:8], 1):
-            console.print(f"  [dim][{i}] {url}[/dim]")
-        console.print()
 
-    step_word = "step" if n_steps == 1 else "steps"
-    stats = [f"{duration:.1f}s", f"{n_steps} {step_word}"]
-    try:
-        from webresearch.tools.search import _MONTHLY_LIMIT, get_monthly_usage
-        count = get_monthly_usage()
-        stats.append(f"{count}/{_MONTHLY_LIMIT} searches")
-    except Exception:
-        pass
-    console.print("  [dim]" + "  ·  ".join(stats) + "[/dim]\n")
+def initialize_parallel_agent(
+    allow_code: Optional[bool] = None,
+    quiet: bool = False,
+    interactive_approval: bool = False,
+    code_approval_callback: Optional[Callable[[str], Any]] = None,
+):
+    cfg = _build_runtime_cfg(quiet=quiet)
+    on_switch, on_warn = _make_callbacks(cfg, emit_console=not quiet)
+    effective_allow_code = _cli_allow_code if allow_code is None else allow_code
+    if effective_allow_code or cfg.allow_code_execution:
+        approval_cb = None
+    elif code_approval_callback is not None:
+        approval_cb = code_approval_callback
+    elif interactive_approval:
+        approval_cb = _request_code_approval
+    else:
+        approval_cb = None
+    return _factory_initialize_parallel_agent(
+        allow_code=effective_allow_code,
+        switch_callback=on_switch,
+        warn_callback=on_warn,
+        cfg=cfg,
+        code_approval_callback=approval_cb,
+    )
 
 
 # ─── Query Runners ───────────────────────────────────────────────────────────
 
 
-def _run_query(query: str, interactive: bool = True) -> Optional[str]:
+def _save_output_file(
+    filename: str,
+    query: str,
+    answer: str,
+    sources: List[str],
+    duration: float,
+    steps: int,
+    mode: str = "single",
+    sub_queries: Optional[int] = None,
+) -> None:
+    """Save result respecting file extension (.json, .md, or plain text)."""
+    clean_body, merged_sources = extract_and_deduplicate_sources(answer, sources)
+    lower = filename.lower()
+
+    if lower.endswith(".json"):
+        payload: Dict[str, Any] = {
+            "query": query,
+            "mode": mode,
+            "answer": clean_body or answer,
+            "sources": merged_sources,
+            "steps": steps,
+            "duration_s": round(duration, 2),
+        }
+        if sub_queries is not None:
+            payload["sub_queries"] = sub_queries
+        with open(filename, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+    elif lower.endswith(".md"):
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(f"# {query}\n\n{clean_body or answer}\n")
+            if merged_sources:
+                f.write("\n## Sources\n")
+                for i, u in enumerate(merged_sources, 1):
+                    f.write(f"{i}. {u}\n")
+            f.write(f"\n---\n*Execution time: {duration:.2f}s · Tool steps: {steps}*\n")
+    else:
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(f"Query: {query}\n{'=' * 80}\n\n{clean_body or answer}\n\n")
+            if merged_sources:
+                f.write("Sources:\n")
+                for i, u in enumerate(merged_sources, 1):
+                    f.write(f"  [{i}] {u}\n")
+                f.write("\n")
+            f.write(f"{'─' * 80}\nExecution time: {duration:.2f}s | Tool steps: {steps}\n")
+
+
+def _run_query(query: str, interactive: bool = True, as_json: bool = False) -> Optional[str]:
+    global _active_live
+    headless_cb, blocked_code = (
+        _make_headless_code_guard() if (not interactive or as_json) else (None, [])
+    )
     try:
-        agent = initialize_agent()
+        try:
+            agent = initialize_agent(
+                quiet=as_json,
+                interactive_approval=interactive and not as_json,
+                code_approval_callback=headless_cb,
+            )
+        except TypeError:
+            agent = initialize_agent(quiet=as_json)
     except Exception as e:
-        console.print(f"✗ Error initializing agent: {str(e)}", style="bold red")
-        if interactive:
-            console.print("Tip: Reconfigure API keys with option 6.", style="yellow")
+        if as_json:
+            print(json.dumps({"query": query, "error": True, "answer": str(e), "sources": []}, indent=2))
+        else:
+            console.print(f"✗ Error initializing agent: {str(e)}", style="bold red")
+            if interactive:
+                console.print("Tip: Reconfigure API keys with option 6.", style="yellow")
         return None
 
     task = _session.build_task_with_memory(query)
-    if len(_session) > 0 and interactive:
+    if len(_session) > 0 and interactive and not as_json:
         console.print(f"[dim]↑ Using {len(_session)} previous Q&A pair(s) as context[/dim]\n")
 
     wall_start = time.time()
-    panel = ResearchPanel(query, Config().max_iterations, wall_start)
     n_steps = 0
 
-    with Live(panel, console=console, refresh_per_second=12) as live:
-        def step_callback(iteration: int, step: Any) -> None:
+    if as_json:
+        def silent_cb(iteration: int, _step: Any) -> None:
             nonlocal n_steps
             n_steps = iteration
-            panel.update(iteration, step)
-            live.update(panel)
 
-        answer = agent.run(task, step_callback=step_callback)
-        panel.done = True
-        live.update(panel)
+        answer = agent.run(task, step_callback=silent_cb)
+    else:
+        panel = ResearchPanel(query, _build_runtime_cfg().max_iterations, wall_start)
+        with suppress_stream_logs(), Live(
+            panel,
+            console=console,
+            refresh_per_second=8,
+            transient=True,
+        ) as live:
+            _active_live = live
+            try:
+                def step_callback(iteration: int, step: Any) -> None:
+                    nonlocal n_steps
+                    n_steps = iteration
+                    panel.update(iteration, step)
+                    live.update(panel)
+
+                answer = agent.run(task, step_callback=step_callback)
+                panel.done = True
+                live.update(panel)
+            finally:
+                _active_live = None
 
     duration = time.time() - wall_start
     global _session_queries, _session_steps
@@ -736,151 +724,194 @@ def _run_query(query: str, interactive: bool = True) -> Optional[str]:
     _session_steps += n_steps
 
     trace = agent.get_execution_trace()
-    _print_result_block(query, answer, trace, duration, n_steps)
+    raw_sources = _extract_sources(trace)
+    clean_body, sources = extract_and_deduplicate_sources(answer, raw_sources)
+    total_steps = len(trace) or n_steps
     _save_trace(query, answer, trace, duration)
 
     if not answer.startswith("⚠"):
-        _session.add(query, answer)
-    save_to_history(query, answer, n_steps, duration)
+        _session.add(query, clean_body or answer)
+    save_to_history(query, clean_body or answer, total_steps, duration)
+
+    code_blocked = len(blocked_code) > 0
+
+    if as_json:
+        payload = {
+            "query": query,
+            "mode": "single",
+            "answer": clean_body or answer,
+            "error": answer.startswith("⚠ Error:"),
+            "sources": sources,
+            "steps": total_steps,
+            "duration_s": round(duration, 2),
+            "code_execution_blocked": code_blocked,
+            "trace": trace,
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return answer
+
+    print_result_block(
+        console,
+        query,
+        answer,
+        sources,
+        duration,
+        total_steps,
+        code_execution_blocked=code_blocked,
+    )
 
     if interactive and Confirm.ask("Save result to file?", default=False):
-        filename = Prompt.ask("Filename", default="result.txt")
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(f"Query: {query}\n{'=' * 80}\n\n{answer}\n\n")
-            f.write(f"{'─' * 80}\nExecution time: {duration:.2f}s | Steps: {n_steps}\n")
+        filename = Prompt.ask("Filename", default="result.md")
+        _save_output_file(
+            filename,
+            query,
+            answer,
+            sources,
+            duration,
+            steps=total_steps,
+            mode="single",
+        )
         console.print(f"✓ Saved to [{THEME}]{filename}[/{THEME}]", style="bold green")
 
     return answer
 
 
-def _run_deep_research(query: str, interactive: bool = True) -> Optional[str]:
+def _run_deep_research(query: str, interactive: bool = True, as_json: bool = False) -> Optional[str]:
+    global _active_live
+    headless_cb, blocked_code = (
+        _make_headless_code_guard() if (not interactive or as_json) else (None, [])
+    )
     try:
-        agent = initialize_parallel_agent()
+        try:
+            agent = initialize_parallel_agent(
+                quiet=as_json,
+                interactive_approval=interactive and not as_json,
+                code_approval_callback=headless_cb,
+            )
+        except TypeError:
+            agent = initialize_parallel_agent(quiet=as_json)
     except Exception as e:
-        console.print(f"✗ Error initializing agent: {str(e)}", style="bold red")
-        if interactive:
-            console.print("Tip: Reconfigure API keys with option 6.", style="yellow")
+        if as_json:
+            print(json.dumps({"query": query, "error": True, "answer": str(e), "sources": []}, indent=2))
+        else:
+            console.print(f"✗ Error initializing agent: {str(e)}", style="bold red")
+            if interactive:
+                console.print("Tip: Reconfigure API keys with option 6.", style="yellow")
         return None
 
     context = _session.get_context() if len(_session) > 0 else ""
-    if context and interactive:
+    if context and interactive and not as_json:
         console.print(f"[dim]↑ Using {len(_session)} previous Q&A pair(s) as context[/dim]\n")
 
     start_time = datetime.now()
     sub_status: Dict[int, Dict[str, Any]] = {}
 
-    def make_status_board() -> Table:
-        t = Table(
-            title=f"[bold {THEME}]Deep Research — Parallel Fan-out[/bold {THEME}]",
-            border_style=THEME,
-            expand=True,
-        )
-        t.add_column("#", style=THEME, width=4, justify="center")
-        t.add_column("Sub-query", style="white", ratio=4)
-        t.add_column("Status", width=16)
-        for idx in sorted(sub_status):
-            s = sub_status[idx]
-            state = s["state"]
-            icons = {
-                "pending": "○ pending",
-                "running": "⟳ running",
-                "done": "✓ done",
-                "error": "✗ error",
-            }
-            styles = {
-                "pending": "dim",
-                "running": "bold cyan",
-                "done": "bold green",
-                "error": "bold red",
-            }
-            label = icons.get(state, state)
-            style = styles.get(state, "white")
-            t.add_row(
-                str(idx + 1),
-                s.get("question", "…")[:70],
-                f"[{style}]{label}[/{style}]",
-            )
-        return t
-
-    with Live(make_status_board(), console=console, refresh_per_second=4) as live:
-        def cb(
+    if as_json:
+        def silent_sub_cb(
             idx: int,
             state: str,
             question: Optional[str] = None,
             error: Optional[str] = None,
         ) -> None:
-            if idx not in sub_status:
-                sub_status[idx] = {"question": question or "…", "state": state, "error": error}
-            else:
-                sub_status[idx]["state"] = state
-                if question:
-                    sub_status[idx]["question"] = question
-                if error:
-                    sub_status[idx]["error"] = error
-            live.update(make_status_board())
+            sub_status.setdefault(idx, {"question": question or "…", "state": state})["state"] = state
 
-        answer = agent.run(query, sub_status_callback=cb, context=context)
+        answer = agent.run(query, sub_status_callback=silent_sub_cb, context=context)
+    else:
+        with suppress_stream_logs(), Live(
+            make_deep_status_board(sub_status),
+            console=console,
+            refresh_per_second=4,
+            transient=True,
+        ) as live:
+            _active_live = live
+            try:
+                def cb(
+                    idx: int,
+                    state: str,
+                    question: Optional[str] = None,
+                    error: Optional[str] = None,
+                ) -> None:
+                    if idx not in sub_status:
+                        sub_status[idx] = {"question": question or "…", "state": state, "error": error}
+                    else:
+                        sub_status[idx]["state"] = state
+                        if question:
+                            sub_status[idx]["question"] = question
+                        if error:
+                            sub_status[idx]["error"] = error
+                    live.update(make_deep_status_board(sub_status))
+
+                answer = agent.run(query, sub_status_callback=cb, context=context)
+            finally:
+                _active_live = None
 
     duration = (datetime.now() - start_time).total_seconds()
     n_sub = len(sub_status)
     trace = agent.get_execution_trace()
+    tool_steps = sum(1 for s in trace if s.get("action"))
+    raw_sources = _extract_sources(trace)
+    clean_body, sources = extract_and_deduplicate_sources(answer, raw_sources)
 
-    _print_result_block(query, answer, trace, duration, n_sub)
+    global _session_queries, _session_steps
+    _session_queries += 1
+    _session_steps += tool_steps or n_sub
+
     _save_trace(query, answer, trace, duration, mode="deep")
     if not answer.startswith("⚠"):
-        _session.add(query, answer)
-    save_to_history(query, answer, n_sub, duration)
+        _session.add(query, clean_body or answer)
+    save_to_history(query, clean_body or answer, tool_steps or n_sub, duration)
+
+    code_blocked = len(blocked_code) > 0
+
+    if as_json:
+        payload = {
+            "query": query,
+            "mode": "deep",
+            "answer": clean_body or answer,
+            "error": answer.startswith("⚠ Error:"),
+            "sources": sources,
+            "sub_queries": n_sub,
+            "steps": tool_steps or len(trace),
+            "duration_s": round(duration, 2),
+            "code_execution_blocked": code_blocked,
+            "trace": trace,
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return answer
+
+    print_result_block(
+        console,
+        query,
+        answer,
+        sources,
+        duration,
+        n_steps=tool_steps or len(trace),
+        n_sub_queries=n_sub,
+        code_execution_blocked=code_blocked,
+    )
 
     if interactive and Confirm.ask("Save result to file?", default=False):
-        filename = Prompt.ask("Filename", default="result.txt")
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(f"Query: {query}\n{'=' * 80}\n\n{answer}\n\n")
-            f.write(f"{'─' * 80}\nExecution time: {duration:.2f}s | Sub-queries: {n_sub}\n")
+        filename = Prompt.ask("Filename", default="result.md")
+        _save_output_file(
+            filename,
+            query,
+            answer,
+            sources,
+            duration,
+            steps=tool_steps or len(trace),
+            mode="deep",
+            sub_queries=n_sub,
+        )
         console.print(f"✓ Saved to [{THEME}]{filename}[/{THEME}]", style="bold green")
 
     return answer
 
 
-# ─── Menu & Interactive Actions ──────────────────────────────────────────────
-
-
-def _mrow(key: str, label: str, desc: str = "") -> None:
-    t = Text()
-    t.append(f"  [{key}]", style=f"bold {THEME}")
-    t.append(f"  {label:<24}", style="white")
-    if desc:
-        t.append(f"  {desc}", style="dim")
-    console.print(t)
-
-
-def show_menu() -> None:
-    history_count = len(load_history())
-
-    console.print(Rule("[dim]research[/dim]", style="dim"))
-    _mrow("1", "run query", "ask anything  ·  sources included")
-    _mrow("2", "run deep research", "parallel fan-out  ·  4 sub-queries")
-    _mrow("3", "process task file", "batch mode")
-    console.print()
-    console.print(Rule("[dim]session[/dim]", style="dim"))
-    _mrow("4", "query history", f"{history_count} recorded" if history_count else "")
-    _mrow("5", "execution logs")
-    console.print()
-    console.print(Rule("[dim]system[/dim]", style="dim"))
-    _mrow("6", "configuration", "api keys · agent settings")
-    _mrow(
-        "7",
-        "clear session memory",
-        f"{len(_session)} pair(s) in context" if len(_session) > 0 else "",
-    )
-    _mrow("q", "exit")
-    console.print()
+# ─── Interactive Menu Helpers ────────────────────────────────────────────────
 
 
 def _read_query(prompt_text: str) -> str:
-    """
-    Prompt for a research question with automatic multiline support.
-    First line ending with ':' enters continuation mode until a blank line.
-    """
+    """Prompt for a research question with multiline continuation on trailing ':'."""
     first = Prompt.ask(f"[green]❯[/green] {prompt_text}")
     if not first or first.lower() == "back":
         return first or ""
@@ -921,50 +952,80 @@ def run_interactive_deep_query() -> None:
     _run_deep_research(query)
 
 
-def _execute_batch_file(filepath: str, output_file: str) -> int:
-    if not os.path.exists(filepath):
-        console.print(f"✗ File not found: {filepath}", style="bold red")
-        return 1
-    if not os.path.isfile(filepath):
-        console.print(f"✗ That path is a directory, not a file: {filepath}", style="bold red")
+def _execute_batch_file(filepath: str, output_file: str, as_json: bool = False) -> int:
+    if not os.path.exists(filepath) or not os.path.isfile(filepath):
+        msg = f"Invalid task file path: {filepath}"
+        if as_json:
+            print(json.dumps({"error": True, "message": msg}))
+        else:
+            console.print(f"✗ {msg}", style="bold red")
         return 1
 
     try:
         tasks = read_tasks(filepath)
         if not tasks:
-            console.print("✗ No tasks found in task file.", style="bold red")
+            if as_json:
+                print(json.dumps({"error": True, "message": "No tasks found in task file"}))
+            else:
+                console.print("✗ No tasks found in task file.", style="bold red")
             return 1
 
-        agent = initialize_agent()
+        headless_cb, blocked_code = _make_headless_code_guard()
+        try:
+            agent = initialize_agent(quiet=as_json, code_approval_callback=headless_cb)
+        except TypeError:
+            agent = initialize_agent(quiet=as_json)
         results = []
 
         for i, task in enumerate(tasks, 1):
-            console.print(f"[{THEME}][Task {i}/{len(tasks)}][/{THEME}] {task[:60]}…")
+            blocked_code.clear()
+            if not as_json:
+                console.print(f"[{THEME}][Task {i}/{len(tasks)}][/{THEME}] {task[:60]}…")
             start_time = datetime.now()
             try:
                 answer = agent.run(task)
                 duration = (datetime.now() - start_time).total_seconds()
+                trace = agent.get_execution_trace()
+                code_blocked = len(blocked_code) > 0
                 results.append(
                     {
                         "task": task,
                         "answer": answer,
+                        "sources": _extract_sources(trace),
                         "execution_time": round(duration, 2),
-                        "num_steps": len(agent.get_execution_trace()),
+                        "num_steps": len(trace),
+                        "code_execution_blocked": code_blocked,
                     }
                 )
-                console.print(f"[green]✓ Completed in {duration:.2f}s[/green]\n")
+                if not as_json:
+                    if code_blocked:
+                        console.print(
+                            "  [yellow]ℹ[/yellow] [dim]Python execution skipped — re-run with [bold]--allow-code[/bold] to enable[/dim]"
+                        )
+                    console.print(f"[green]✓ Completed in {duration:.2f}s[/green]\n")
             except Exception as e:
-                console.print(f"[red]✗ Error: {str(e)}[/red]\n")
+                if not as_json:
+                    console.print(f"[red]✗ Error: {str(e)}[/red]\n")
                 results.append(
                     {"task": task, "answer": "Error during processing", "error": str(e)}
                 )
 
-        write_results(output_file, results)
-        console.print(f"[green]✓ All tasks completed! Results saved to {output_file}[/green]\n")
-        _print_usage_banner()
+        if as_json:
+            payload = {"total_tasks": len(tasks), "results": results}
+            if output_file and output_file != "results.txt":
+                with open(output_file, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, indent=2, ensure_ascii=False)
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            write_results(output_file, results)
+            console.print(f"[green]✓ All tasks completed! Results saved to {output_file}[/green]\n")
+            print_usage_banner(console)
         return 0
     except Exception as e:
-        console.print(f"[red]✗ Error: {str(e)}[/red]\n")
+        if as_json:
+            print(json.dumps({"error": True, "message": str(e)}))
+        else:
+            console.print(f"[red]✗ Error: {str(e)}[/red]\n")
         return 1
 
 
@@ -980,96 +1041,6 @@ def run_tasks_from_file() -> None:
     console.print(f"\n[yellow]Processing tasks from:[/yellow] {filepath}")
     console.print(f"[yellow]Results will be saved to:[/yellow] {output_file}\n")
     _execute_batch_file(filepath, output_file)
-
-
-def view_logs() -> None:
-    logs_dir = Path.home() / ".webresearch" / "logs"
-    trace_files = (
-        sorted(logs_dir.glob("trace_*.json"), key=lambda x: x.stat().st_mtime, reverse=True)
-        if logs_dir.exists()
-        else []
-    )
-
-    if not trace_files:
-        console.print("No execution traces found. Run a query first.", style="bold yellow")
-        return
-
-    console.print(Rule("[dim]execution logs[/dim]", style=THEME))
-    console.print()
-
-    table = Table(show_header=True, box=None)
-    table.add_column("#", style=THEME, width=4)
-    table.add_column("Query", style="white", ratio=3)
-    table.add_column("Steps", style="yellow", justify="right", width=6)
-    table.add_column("Duration", style="yellow", justify="right", width=10)
-    table.add_column("Status", width=8)
-    table.add_column("When", style="dim", width=18)
-
-    recent = trace_files[:10]
-    for i, tf in enumerate(recent, 1):
-        try:
-            with open(tf, encoding="utf-8") as f:
-                d = json.load(f)
-            status = (
-                "[bold red]ERROR[/bold red]"
-                if str(d.get("answer", "")).startswith("⚠")
-                else "[bold green]OK[/bold green]"
-            )
-            ts = tf.stem.split("_", 1)[1].rsplit("_", 1)[0]
-            when = datetime.strptime(ts, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M")
-            table.add_row(
-                str(i),
-                d.get("query", "")[:60],
-                str(d.get("steps", "?")),
-                f"{d.get('duration_s', 0):.1f}s",
-                status,
-                when,
-            )
-        except Exception:
-            table.add_row(str(i), tf.name, "?", "?", "?", "?")
-
-    console.print(table)
-    console.print()
-
-    choice = Prompt.ask("[green]Enter number to inspect[/green] (or press Enter to skip)", default="")
-    if choice.isdigit() and 1 <= int(choice) <= len(recent):
-        tf = recent[int(choice) - 1]
-        with open(tf, encoding="utf-8") as f:
-            d = json.load(f)
-
-        console.print()
-        console.rule(f"[bold {THEME}]{d.get('query', '')[:80]}[/bold {THEME}]", style=THEME)
-        console.print(
-            f"[dim]Mode: {d.get('mode')}  ·  {d.get('steps')} steps  ·  {d.get('duration_s')}s[/dim]\n"
-        )
-
-        for step in d.get("trace", []):
-            console.print(
-                f"[bold {THEME}]Step {step['step']}[/bold {THEME}]  "
-                f"[dim]{(step.get('elapsed_ms') or 0)/1000:.1f}s[/dim]"
-            )
-            if step.get("thought"):
-                console.print(f"  [yellow]Thought:[/yellow] {step['thought'][:200]}")
-            if step.get("action"):
-                inp = step.get("action_input") or {}
-                inp_preview = str(list(inp.values())[0])[:80] if inp else ""
-                console.print(f"  [green]Action:[/green]  {step['action']} → {inp_preview}")
-            if step.get("observation"):
-                console.print(f"  [dim]Obs:[/dim]     {step['observation'][:200]}")
-            console.print()
-
-        answer = d.get("answer", "")
-        border = "red" if answer.startswith("⚠") else "green"
-        console.print(
-            Panel(
-                answer[:600] + ("..." if len(answer) > 600 else ""),
-                title="Answer",
-                border_style=border,
-            )
-        )
-        console.print()
-        console.rule(style=THEME)
-        console.print()
 
 
 # ─── Entry Point ─────────────────────────────────────────────────────────────
@@ -1088,7 +1059,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--deep",
         action="store_true",
-        help="Run query in parallel Deep Research mode",
+        help="Run query in adaptive parallel Deep Research mode",
     )
     parser.add_argument(
         "--batch",
@@ -1100,6 +1071,22 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output",
         default="results.txt",
         help="Output file path for --batch mode (default: results.txt)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON output to stdout (suppresses TUI spinners)",
+    )
+    parser.add_argument(
+        "--model",
+        metavar="MODEL_NAME",
+        help="Override primary Gemini model name (default: gemini-2.5-flash)",
+    )
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        metavar="N",
+        help="Override maximum reasoning iterations per query (default: 20)",
     )
     parser.add_argument(
         "--allow-code",
@@ -1121,10 +1108,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> None:
-    global _cli_allow_code
+    global _cli_allow_code, _cli_model_override, _cli_max_iterations_override
     args = _build_parser().parse_args(argv)
     if args.allow_code:
         _cli_allow_code = True
+    if args.model:
+        _cli_model_override = args.model
+    if args.max_iterations is not None:
+        _cli_max_iterations_override = args.max_iterations
 
     boot_cfg = Config()
     log_level = logging.DEBUG if args.verbose else getattr(logging, boot_cfg.log_level, logging.WARNING)
@@ -1132,42 +1123,52 @@ def main(argv: Optional[List[str]] = None) -> None:
     logging.getLogger("pypdf").setLevel(logging.ERROR)
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
-    # Headless CLI modes (`webresearch "query"` or `webresearch --batch tasks.txt`)
     if args.batch:
         try:
             check_config(interactive=False)
         except ValueError as exc:
-            console.print(f"✗ {exc}", style="bold red")
+            if args.json:
+                print(json.dumps({"error": True, "message": str(exc)}))
+            else:
+                console.print(f"✗ {exc}", style="bold red")
             sys.exit(1)
-        sys.exit(_execute_batch_file(args.batch, args.output))
+        sys.exit(_execute_batch_file(args.batch, args.output, as_json=args.json))
 
     if args.query:
         try:
             check_config(interactive=False)
         except ValueError as exc:
-            console.print(f"✗ {exc}", style="bold red")
+            if args.json:
+                print(json.dumps({"error": True, "message": str(exc)}))
+            else:
+                console.print(f"✗ {exc}", style="bold red")
             sys.exit(1)
         ans = (
-            _run_deep_research(args.query, interactive=False)
+            _run_deep_research(args.query, interactive=False, as_json=args.json)
             if args.deep
-            else _run_query(args.query, interactive=False)
+            else _run_query(args.query, interactive=False, as_json=args.json)
         )
         sys.exit(0 if ans and not ans.startswith("⚠ Error:") else 1)
 
-    # Interactive TUI mode
-    print_banner()
+    print_banner(console)
     cfg_dict = check_config(interactive=True)
-    print_status_bar(cfg_dict)
+    print_status_bar(console, cfg_dict, VERSION)
 
     while True:
-        show_menu()
-        choice = Prompt.ask(
-            "[green]❯[/green]",
-            choices=["1", "2", "3", "4", "5", "6", "7", "q"],
-            show_choices=False,
-        )
-        console.print()
+        show_menu(console, len(load_history()), len(_session))
+        try:
+            raw_choice = CleanPrompt.ask("[green]❯[/green]", default="").strip()
+        except EOFError:
+            console.print(
+                f"\n  [dim]session closed ({_session_queries} queries, {_session_steps} steps)[/dim]\n"
+            )
+            sys.exit(0)
 
+        console.print()
+        if not raw_choice:
+            continue
+
+        choice = raw_choice.lower()
         if choice == "1":
             run_interactive_query()
         elif choice == "2":
@@ -1177,22 +1178,27 @@ def main(argv: Optional[List[str]] = None) -> None:
         elif choice == "4":
             view_history()
         elif choice == "5":
-            view_logs()
+            view_logs_screen(console)
         elif choice == "6":
             configure()
         elif choice == "7":
             _session.clear()
             console.print("✓ Session memory cleared.\n", style="bold green")
-        elif choice == "q":
+        elif choice in ("q", "quit", "exit"):
             console.print(
                 f"  [dim]session closed ({_session_queries} queries, {_session_steps} steps)[/dim]\n"
             )
             sys.exit(0)
+        elif len(raw_choice) > 2:
+            # Allow typing or pasting a research question directly at the main ❯ prompt!
+            _run_query(raw_choice)
+        else:
+            console.print("  [yellow]Select 1–7, q to exit, or type a research question directly.[/yellow]\n")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except KeyboardInterrupt:
-        console.print("\n  [dim]interrupted.[/dim]\n")
+    except (KeyboardInterrupt, EOFError):
+        console.print("\n  [dim]session closed.[/dim]\n")
         sys.exit(0)

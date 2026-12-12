@@ -18,7 +18,7 @@ try:
     from importlib.metadata import version as _pkg_version
     __version__ = _pkg_version("web-research-agent")
 except Exception:
-    __version__ = "2.5.1"
+    __version__ = "3.0.0"
 __author__ = "Victor Jotham Ashioya"
 __license__ = "Apache-2.0"
 
@@ -30,7 +30,7 @@ from .credentials import (
     keyring_available,
     set_credential,
 )
-from .llm import LLMInterface
+from .llm import LLMInterface, LLMResponse, ToolCall
 from .llm_chain import ModelFallbackChain
 from .llm_compat import PROVIDERS, OpenAICompatibleLLMInterface, openai_available
 from .main import (
@@ -41,6 +41,7 @@ from .main import (
 )
 from .memory import ConversationMemory
 from .parallel import ParallelResearchAgent
+from .tools.browser import close_browser_sessions
 from .tools import (
     BrowserScrapeTool,
     CodeExecutorTool,
@@ -48,6 +49,7 @@ from .tools import (
     PDFExtractTool,
     ScrapeTool,
     SearchTool,
+    TabularDataTool,
     ThinkTool,
     Tool,
     ToolManager,
@@ -67,11 +69,14 @@ __all__ = [
     "Config",
     "config",
     "LLMInterface",
+    "LLMResponse",
+    "ToolCall",
     "OpenAICompatibleLLMInterface",
     "ModelFallbackChain",
     "openai_available",
     "PROVIDERS",
     "ConversationMemory",
+    "close_browser_sessions",
     "get_credential",
     "set_credential",
     "delete_credential",
@@ -85,4 +90,5 @@ __all__ = [
     "CodeExecutorTool",
     "FileOpsTool",
     "PDFExtractTool",
+    "TabularDataTool",
 ]

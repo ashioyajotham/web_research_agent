@@ -6,7 +6,7 @@ using `Path.is_relative_to()`.
 
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from .base import Tool
 
@@ -34,6 +34,28 @@ Parameters:
 - path (str, required): Relative file path inside agent_workspace/
 - content (str, optional): Content to write (required if operation is "write")
 """
+
+    @property
+    def parameters_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "operation": {
+                    "type": "string",
+                    "enum": ["read", "write"],
+                    "description": 'File operation to perform: "read" or "write".',
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Relative file path inside agent_workspace/.",
+                },
+                "content": {
+                    "type": "string",
+                    "description": 'UTF-8 text content to write (required when operation is "write").',
+                },
+            },
+            "required": ["operation", "path"],
+        }
 
     def execute(self, operation: str, path: str, content: Optional[str] = None) -> str:
         if not operation or operation not in ("read", "write"):

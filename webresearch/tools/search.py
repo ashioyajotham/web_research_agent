@@ -93,6 +93,19 @@ Returns:
 A formatted string containing search results with titles, URLs, and snippets.
 """
 
+    @property
+    def parameters_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Focused web search query string (keywords, entities, dates).",
+                }
+            },
+            "required": ["query"],
+        }
+
     def execute(self, query: str) -> str:
         if not query or not query.strip():
             return "Error: Search query cannot be empty"
@@ -128,6 +141,30 @@ A formatted string containing search results with titles, URLs, and snippets.
 
             response.raise_for_status()
             data = response.json()
+
+            # If exact-phrase quotes caused 0 organic hits, automatically retry once without quotes
+            # so the agent does not burn iterations on over-constrained boolean queries.
+            if not data.get("organic") and ('"' in query or "“" in query or "”" in query):
+                relaxed_q = re.sub(r'\s+', ' ', re.sub(r'["“”]', "", query)).strip()
+                relaxed_q = re.sub(r"\bOR\b", "", relaxed_q).strip()
+                relaxed_q = re.sub(r"\s{2,}", " ", relaxed_q)
+                if relaxed_q and relaxed_q != query:
+                    logger.info("0 hits on quoted query; retrying unquoted: %s", relaxed_q)
+                    retry_resp = self._session.post(
+                        self.base_url,
+                        headers=headers,
+                        json={"q": relaxed_q, "num": 10},
+                        timeout=self.timeout,
+                    )
+                    if retry_resp.status_code == 200:
+                        retry_data = retry_resp.json()
+                        _increment_usage()
+                        if retry_data.get("organic"):
+                            formatted = self._format_results(retry_data, relaxed_q)
+                            return (
+                                f"(Note: Exact quoted query returned 0 hits; broadened to unquoted keywords: {relaxed_q})\n"
+                                + formatted
+                            )
 
             count = _increment_usage()
             if count >= _MONTHLY_LIMIT * 0.9:

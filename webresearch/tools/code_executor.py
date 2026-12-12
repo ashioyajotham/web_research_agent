@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Dict, Optional
 
 from .base import Tool
 
@@ -209,12 +209,14 @@ class CodeExecutorTool(Tool):
         timeout: int = 60,
         max_output_length: int = 10000,
         workspace_dir: Optional[Path] = None,
+        approval_callback: Optional[Callable[[str], bool]] = None,
     ):
         self.timeout = timeout
         self.max_output_length = max_output_length
         self.workspace_dir = (
             Path(workspace_dir) if workspace_dir else (Path.cwd() / "agent_workspace")
         )
+        self.approval_callback = approval_callback
         super().__init__()
 
     @property
@@ -234,6 +236,19 @@ Notes:
 - Avoid triple-quoted strings inside JSON arguments
 """
 
+    @property
+    def parameters_schema(self) -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Self-contained Python code to execute inside agent_workspace/ (print results to stdout).",
+                }
+            },
+            "required": ["code"],
+        }
+
     def execute(self, code: str) -> str:
         if not code or not code.strip():
             return "Error: Code cannot be empty"
@@ -242,6 +257,20 @@ Notes:
         if safety_error:
             logger.warning("Code blocked by sandbox: %s", safety_error)
             return f"Sandbox error: {safety_error}"
+
+        if self.approval_callback is not None:
+            try:
+                decision = self.approval_callback(code)
+            except Exception as exc:
+                logger.warning("Code approval callback failed: %s", exc)
+                decision = False
+            if isinstance(decision, str):
+                return decision
+            if not bool(decision):
+                return (
+                    "User declined code execution for this snippet. "
+                    "Do not retry execute_code for this step; answer analytically or use tabular_data instead."
+                )
 
         code_path: Optional[str] = None
         try:

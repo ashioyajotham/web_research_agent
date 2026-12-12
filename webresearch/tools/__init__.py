@@ -3,7 +3,7 @@ Tool management module.
 Provides a registry and manager for all available tools.
 """
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from .base import Tool
 from .search import SearchTool
 from .scrape import ScrapeTool
@@ -11,6 +11,7 @@ from .browser import BrowserScrapeTool, playwright_available
 from .code_executor import CodeExecutorTool
 from .file_ops import FileOpsTool
 from .pdf import PDFExtractTool, pdf_available
+from .tabular import TabularDataTool
 from .think import ThinkTool
 
 import logging
@@ -81,6 +82,18 @@ class ToolManager:
 
         return "\n".join(descriptions)
 
+    def get_tool_schemas(self, exclude: Optional[set] = None) -> List[Dict[str, Any]]:
+        """
+        Return provider-neutral JSON Schema declarations for all registered tools.
+        Each entry has shape: {"name": str, "description": str, "parameters": dict}.
+        """
+        excluded = exclude or set()
+        return [
+            tool.get_info()
+            for tool in self.tools.values()
+            if tool.name not in excluded
+        ]
+
     def execute_tool(self, name: str, **kwargs) -> str:
         """
         Execute a tool by name with the given parameters.
@@ -120,5 +133,6 @@ __all__ = [
     "FileOpsTool",
     "PDFExtractTool",
     "pdf_available",
+    "TabularDataTool",
     "ThinkTool",
 ]

@@ -1,5 +1,5 @@
 # Core runtime dependencies (mirrors pyproject.toml [project.dependencies])
-google-generativeai>=0.8.0
+google-genai>=1.0.0
 requests>=2.32.0
 beautifulsoup4>=4.12.0
 html2text>=2024.2.0

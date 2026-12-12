@@ -36,7 +36,7 @@ We are committed to providing a welcoming and inclusive experience for everyone.
 
 ### Prerequisites
 
-- Python 3.8 or higher
+- Python 3.10 or higher
 - Git for version control
 - A Gemini API key (for testing)
 - A Serper API key (for testing)
@@ -52,7 +52,7 @@ We are committed to providing a welcoming and inclusive experience for everyone.
 
 3. Add the upstream repository:
    ```bash
-   git remote add upstream https://github.com/ORIGINAL_OWNER/web_research_agent.git
+   git remote add upstream https://github.com/ashioyajotham/web_research_agent.git
    ```
 
 ## Development Setup
@@ -78,7 +78,7 @@ We are committed to providing a welcoming and inclusive experience for everyone.
    webresearch
    # → follow the setup wizard on first launch
    ```
-   To reconfigure at any time: choose `[6] reconfigure api keys` from the menu.
+   To reconfigure at any time: choose `[6] configuration` from the menu.
 
    For CI or headless environments, set environment variables directly:
    ```bash
@@ -88,7 +88,8 @@ We are committed to providing a welcoming and inclusive experience for everyone.
 
 4. **Verify setup**:
    ```bash
-   python check_setup.py
+   webresearch --version
+   pytest tests/ -q
    ```
 
 ## How to Contribute
@@ -129,7 +130,7 @@ Adding new tools is a primary way to extend the agent's capabilities. Here's how
 
 ### 1. Create a New Tool Class
 
-Create a new file in `tools/` directory (e.g., `tools/my_tool.py`):
+Create a new file in `webresearch/tools/` directory (e.g., `webresearch/tools/my_tool.py`). In v3.0+, native function-calling JSON Schemas are automatically derived from your `execute()` type annotations (or you can override `parameters_schema` explicitly):
 
 ```python
 """

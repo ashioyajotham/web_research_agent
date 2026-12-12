@@ -153,7 +153,7 @@ def test_fallback_chain_fails_fast_to_next_provider():
 
 def test_parallel_error_callback_accepts_error_kwarg(monkeypatch):
     llm = MagicMock()
-    llm.generate.side_effect = ["1. Sub A\n2. Sub B", "Synthesized output"]
+    llm.generate.side_effect = ["1. Sub A\n2. Sub B", "SATISFIED", "Synthesized output"]
     tm = MagicMock()
     tm.get_tool_descriptions.return_value = "No tools"
     agent = ParallelResearchAgent(llm=llm, tool_manager=tm, max_sub_queries=2, sub_iterations=1)
