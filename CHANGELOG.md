@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-12
+
+### Added
+- **Headless CLI flags** (`cli.py`) — `webresearch` now supports direct single-command execution (`webresearch "query"`, `--deep`, `--batch tasks.txt -o results.txt`, `--allow-code`, `--version`) in addition to the interactive TUI.
+- **Scraper pagination & in-page search** (`scrape.py`, `browser.py`) — `scrape` and `scrape_js` now accept optional `offset` and `query` parameters to navigate or search long web pages beyond the per-step prompt cap, and preserve key downloadable document links (`.pdf`, `.csv`, `.xlsx`) and subpage links.
+- **Graceful Yahoo HTML search fallback** (`search.py`) — falls back automatically to Yahoo HTML search with unwrapped destination URLs when Serper API quota is exhausted or returns `400`/`402`/`403`/`429`.
+
+### Security
+- **Hidden terminal input for API keys** (`cli.py`) — interactive credential prompts now use non-echoing password input (`password=True`) so pasted API keys never appear in plain text on screen or in terminal scrollback, displaying only a masked confirmation (`••••••••xxxx`) while keeping non-secret URLs (`OLLAMA_BASE_URL`) visible.
+- **Keyring-primary secret storage without environment leakage** (`credentials.py`, `config.py`, `cli.py`) — system keyring remains the primary credential store (`keyring > environment variable > ~/.webresearch/config.env` with `0600` permissions), loaded lazily on demand without copying keyring secrets into `os.environ` or triggering Keychain calls on `import webresearch`. Typing `'clear'` in setup now deletes stored credentials from both keyring and `config.env`.
+- **Opt-in `execute_code` gate** (`config.py`, `main.py`, `cli.py`) — `CodeExecutorTool` is now disabled by default unless explicitly enabled via `--allow-code`, `allow_code=True`, or `ALLOW_CODE_EXECUTION=true`.
+- **Hardened code & file workspace isolation** (`code_executor.py`, `file_ops.py`) — `CodeExecutorTool` now executes via `sys.executable` inside the shared `agent_workspace/` directory, blocks network/reflection/import-from-`os` escapes (`requests`, `urllib`, `http`, `from os import system`, `getattr`), and strips `GROQ`/`OPENROUTER`/`DEEPSEEK`/`*_KEY`/`*_TOKEN`/`*_SECRET` environment variables. `FileOpsTool` now uses `Path.is_relative_to()` (closing sibling-prefix `startswith` traversal) and creates `agent_workspace/` lazily on write.
+- **SSRF & download-size protection** (`scrape.py`, `pdf.py`, `browser.py`) — blocked loopback, private, link-local, and cloud-metadata hosts/IPs, and added streaming download caps (10 MB HTML/text, 25 MB PDF).
+
+### Fixed
+- **PyPI project links** (`pyproject.toml`) — fixed all five `[project.urls]` (`victorashioya` → `ashioyajotham`), resolving HTTP 404 sidebar links on PyPI.
+- **Public API export & unified agent factory** (`__init__.py`, `main.py`, `cli.py`) — exported `initialize_agent` and `initialize_parallel_agent` from `webresearch`, unifying tool registration (`ThinkTool`, `PDFExtractTool`, `BrowserScrapeTool`, `ModelFallbackChain`) and honouring configured timeouts/output limits across TUI, CLI, batch mode, and benchmarks.
+- **ReAct parser hardening & stop sequences** (`agent.py`, `llm.py`, `llm_compat.py`) — passed `stop=["\nObservation:"]` to prevent hallucinated observations, prioritized `Action:` when emitted before a premature `Final Answer:`, and replaced string-blind brace counting with a string-aware JSON extractor + raw-newline string repair.
+- **False-positive rate-limit detection** (`llm_compat.py`) — replaced `"rate" in err` (which matched words like `"generate"` and `"moderate"`) with explicit HTTP 429 / `RateLimitError` / rate-limit phrase matching.
+- **Deep Research error callback crash** (`cli.py`, `parallel.py`) — updated `sub_status_callback` to accept `error=...` without raising `TypeError`, and raised sub-result synthesis context from 1,500 to 4,000 chars.
+- **Scraper login-modal false positives** (`scrape.py`) — login-form heuristics now only skip thin pages (`<600` chars) instead of discarding full public articles with navbar sign-in modals, and HTML tables render in compact markdown without whitespace padding bloat.
+
+### Changed
+- **Relicensed under Apache-2.0** (`LICENSE`, `pyproject.toml`, `README.md`, `webresearch/__init__.py`) — adopted Apache License 2.0 (adding explicit patent grant and contribution terms) and restored root `LICENSE` file.
+- **Minimum Python version** bumped to `>=3.10` (`pyproject.toml`, `.github/workflows/ci.yml`).
+- **Fast provider rotation & concurrent primary calls** (`llm_chain.py`) — primary Gemini provider now permits concurrent parallel sub-agents and rotates immediately on HTTP 429 when fallback providers are configured.
+- **PDF local caching & early page exit** (`pdf.py`) — cached downloaded PDFs in temp storage across targeted `pages=` calls and stopped `pdfplumber` extraction once `max_length` is reached.
+- **Playwright `domcontentloaded` navigation** (`browser.py`) — replaced strict `wait_until="networkidle"` (which hung 30s on analytics-heavy sites) with `domcontentloaded` + bounded settle and binary existence checks.
+- **Repository cleanup** — removed duplicate `gemma4_multiverse_agent/` directory and stale v1.x scripts/docs.
+
 ## [2.5.0] - 2026-04-01
 
 ### Security

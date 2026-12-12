@@ -325,47 +325,18 @@ def run(
         questions = rng.sample(questions, n)
         print(f"Sampled {n} questions from local dataset (seed={seed}).")
 
-    # Initialize a lean, BrowseComp-optimised agent.
-    # We exclude code_executor and file_ops — they are irrelevant for web
-    # browsing tasks and cause binary-content JSON-parse loops on real
-    # BrowseComp questions (the agent tries to pass scraped ZIP/PDF bytes
-    # as JSON arguments, burning 3-5 iterations per question).
-    from webresearch.config import config
-    from webresearch.llm import LLMInterface
-    from webresearch.tools import ToolManager, SearchTool, ScrapeTool
-    from webresearch.tools.think import ThinkTool
-    from webresearch.tools.browser import BrowserScrapeTool
-    from webresearch.tools.pdf import PDFExtractTool
-    from webresearch.agent import ReActAgent
+    # Initialize the shipped agent configuration (with 20-iter / 6000-char BrowseComp budget).
+    from webresearch import Config, LLMInterface, initialize_agent
 
-    _llm = LLMInterface(
-        api_key=config.gemini_api_key,
-        model_name=config.model_name,
-        temperature=config.temperature,
-    )
-    _tools = ToolManager()
-    _tools.register_tool(SearchTool(api_key=config.serper_api_key, timeout=config.web_request_timeout))
-    _tools.register_tool(ScrapeTool(timeout=config.web_request_timeout, max_length=6000))
-    _tools.register_tool(BrowserScrapeTool(timeout_ms=config.web_request_timeout * 1000, max_length=6000))
-    _tools.register_tool(ThinkTool())
-    try:
-        _tools.register_tool(PDFExtractTool())
-    except Exception:
-        pass  # Optional — skip if dependencies missing
-
-    # 20 iterations: gives harder BrowseComp questions enough headroom
-    # without runaway loops
-    agent = ReActAgent(
-        llm=_llm,
-        tool_manager=_tools,
-        max_iterations=20,
-        max_tool_output_length=6000,
-    )
+    bench_cfg = Config()
+    bench_cfg.max_iterations = 20
+    bench_cfg.max_tool_output_length = 6000
+    agent = initialize_agent(verbose=verbose, allow_code=False, cfg=bench_cfg)
 
     # Judge uses deterministic temp for consistent grading
     judge_llm = LLMInterface(
-        api_key=config.gemini_api_key,
-        model_name=config.model_name,
+        api_key=bench_cfg.gemini_api_key or "",
+        model_name=bench_cfg.model_name,
         temperature=0.0,
     )
 
@@ -376,8 +347,8 @@ def run(
     print(f"\n{'=' * 60}")
     print(f"BrowseComp Benchmark Run")
     print(f"  Questions : {total}")
-    print(f"  Model     : {config.model_name}")
-    print(f"  Max iters : {config.max_iterations}")
+    print(f"  Model     : {bench_cfg.model_name}")
+    print(f"  Max iters : {bench_cfg.max_iterations}")
     print(f"  Seed      : {seed}")
     print(f"{'=' * 60}\n")
 
@@ -465,7 +436,7 @@ def run(
 
     payload = {
         "run_at": datetime.now().isoformat(),
-        "model": config.model_name,
+        "model": bench_cfg.model_name,
         "dataset": "hf:smolagents/browse_comp" if use_hf else "local:browsecomp_sample.json",
         "n_questions": total,
         "seed": seed,

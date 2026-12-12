@@ -14,14 +14,13 @@ Evaluated against [BrowseComp](https://openai.com/index/browsecomp/) (OpenAI, 20
 
 | System | Score | Notes |
 |---|---|---|
-| GPT-4o (no tools) | 0.6% | Published baseline (n=1,266) |
-| GPT-4o + web browsing | 1.9% | Published baseline (n=1,266) |
-| **This agent · `gemini-2.5-flash`** | **12.0%** | n=50, HuggingFace (pre-decryption) |
-| **This agent · `gemini-2.5-flash`** | **70.0%** | n=10, decrypted dev sample |
-| Claude 3.7 Sonnet | 21.0% | Published baseline (n=1,266) |
-| o3 Deep Research | 51.5% | Published baseline (n=1,266) |
+| GPT-4o (no tools) | 0.6% | Published BrowseComp baseline (n=1,266) |
+| GPT-4o + web browsing | 1.9% | Published BrowseComp baseline (n=1,266) |
+| **This agent · `gemini-2.5-flash`** | **12.0%** | n=50, `smolagents/browse_comp` HF split (pre-decryption run) |
+| Claude 3.7 Sonnet | 21.0% | Published BrowseComp baseline (n=1,266) |
+| o3 Deep Research | 51.5% | Published BrowseComp baseline (n=1,266) |
 
-**Beats GPT-4o with web browsing by 6×** on the HuggingFace dataset — even before question decryption was implemented.
+*(A separate 10-question local smoke sample in `benchmarks/browsecomp_sample.json` — covering historical, ML-paper, and EU regulatory lookups — scores **70.0% (7/10)** for fast offline/CI regression testing before running `--hf`.)*
 
 ### What the benchmark actually looks like
 
@@ -45,10 +44,10 @@ Decryption is now implemented: SHA-256 of the per-row canary → 32-byte repeati
 # Install HuggingFace datasets library (only needed for --hf mode)
 pip install datasets
 
-# 10-question decrypted dev sample (fast, no HF download needed)
+# 10-question local smoke sample (fast dev check, no HF download needed)
 python benchmarks/browsecomp_runner.py
 
-# 50 questions from HuggingFace (with decryption)
+# 50 questions from real HuggingFace BrowseComp (with canary XOR decryption)
 python benchmarks/browsecomp_runner.py --hf --n 50 --seed 42
 ```
 ---
@@ -67,7 +66,7 @@ pip install "web-research-agent[browser]"    # JS-rendered page scraping via Pla
 pip install "web-research-agent[all]"        # providers + browser
 ```
 
-Requires Python 3.8+.
+Requires Python 3.10+.
 
 ---
 
@@ -128,10 +127,21 @@ The live research panel shows a spinner, elapsed time, and contextual progress p
 
 Single-line queries work exactly as before — type and press Enter once.
 
-### Batch Mode
+### Direct CLI & Batch Mode
 
 ```bash
-python main.py tasks.txt -o results.txt -v
+# Single query (headless)
+webresearch "Find the COO of the organization that mediated US-China AI talks in Geneva in 2023"
+
+# Parallel deep research (headless)
+webresearch --deep "Compare 2023 Scope 1+2 emissions disclosures across EU automakers"
+
+# Batch task file
+webresearch --batch tasks.txt -o results.txt -v
+# (or: python -m webresearch.main tasks.txt -o results.txt -v)
+
+# Opt in to local Python subprocess execution (`execute_code` tool)
+webresearch --allow-code "Compute the CAGR from 1420 to 985 over 4 years"
 ```
 
 Task file format — one task per block, separated by blank lines:
@@ -269,17 +279,11 @@ The worked example in the system prompt — showing the agent exactly how to dec
 
 This is also consistent with findings across other agent frameworks. AWS Bedrock's production Claude template ([Amazon Bedrock docs](https://docs.aws.amazon.com/bedrock/latest/userguide/advanced-prompts-templates.html)) uses: `"Always output your thoughts within <thinking></thinking> xml tags before and after you invoke a function."` — unconditional, anchored to a structural event (function invocation), not a quality judgement.
 
-**How this is implemented here:**
+**How this is implemented here (`webresearch/agent.py`):**
 
-The system prompt in `webresearch/agent.py` now contains three layers:
-
-1. **Mandatory, unconditional language** — "Your very first action on every task MUST be `think`. You are not permitted to call search, scrape, or any other tool before calling think first."
-
-2. **A worked example** — the exact three-step think → search → think pattern for the kind of multi-hop entity query where the failure mode is most acute.
-
-3. **Parser-level enforcement** — a `_think_called` flag in the agent's `run()` loop. If the model still skips think and calls any other tool first, the observation is replaced with a corrective error message and the actual tool call is not made. The model self-corrects on the next iteration. This converts the prompt rule into a structural feedback loop — the same pattern used in LangChain's output parser for format violations.
-
-The result: think is now a core part of the reasoning loop, not a suggestion.
+1. **Decision-point guidance** — the prompt requires `think` at genuine decision points (task decomposition on multi-hop questions, verifying whether an entity found in search results matches every constraint in the prompt, and re-orienting when stuck) while forbidding wasteful narration `think` calls between routine steps.
+2. **A worked multi-hop example** — demonstrates the `think → search → scrape → Final Answer` pattern on an entity-resolution query where premature anchoring is most acute.
+3. **External-tool grounding enforcement + stop sequences** — `run()` passes `stop=["\nObservation:"]` so the model cannot hallucinate tool outputs, executes any `Action:` before accepting a `Final Answer:`, and rejects zero-tool `Final Answer:` attempts from parametric memory alone.
 
 ### Model Fallback Chain
 
@@ -289,7 +293,7 @@ When a provider hits a quota or rate limit, the agent automatically falls back t
 Gemini 2.5 Flash → Groq → OpenRouter → Ollama
 ```
 
-The chain is thread-safe: a `threading.Lock` guards provider rotation and a `Semaphore(1)` per provider serializes concurrent calls to the same endpoint. Retry backoff is `max(10s, 2^(attempt+2))` — generous enough to avoid hammering free-tier rate limits.
+The chain is thread-safe: primary Gemini calls support concurrent parallel workers while free-tier fallback endpoints serialize via per-provider semaphores. When fallback providers are configured behind the active provider, HTTP 429 / transient errors rotate immediately instead of stalling inside per-provider retry sleeps.
 
 ### Prompt Injection Defence
 
@@ -299,15 +303,11 @@ All tool observations are sanitised before entering the prompt. Patterns like `i
 
 The scraper handles several failure modes that would otherwise silently waste iterations:
 
-- **HTML tables → markdown**: BeautifulSoup extracts `<table>` elements and converts them to aligned markdown tables before html2text processes the page. Column values and numbers are preserved exactly — critical for emissions data, financial statements, and any structured tabular source.
-- **JS-only pages**: large HTML with <400 chars extracted text → returns a `scrape_js` suggestion
-- **Paywall teasers**: 200 OK with <600 chars + subscribe/sign-in keywords → skips and suggests alternatives
-- **Auth redirects**: raw HTML scanned for login form signatures (`<input type="password">`, sign-in prose) even when the page returns 200 with substantial content
-- **5xx retry**: 500/502/503/504 retried twice with 2s/4s backoff before giving up
-- **Encoding**: `apparent_encoding` used when server omits charset or defaults to ISO-8859-1 — fixes mangled characters in EU/government filings
-- **Content selectors**: 30+ CSS selectors covering common CMS and news-site patterns (`.article-body`, `.post-content`, `.entry-content`, `data-component` attributes, etc.) before falling back to full `<body>`
-- **UA rotation**: request headers rotate across a pool of current browser strings per request
-- **HTTP 401/403/406/429**: returned as actionable skip messages, not exceptions
+- **HTML tables → compact markdown**: BeautifulSoup extracts `<table>` elements and converts them to token-efficient markdown tables before `html2text` processes the page.
+- **Link & PDF discovery + pagination**: key downloadable documents (`.pdf`, `.csv`, `.xlsx`) and subpage links inside main content are preserved in a `Key links on page:` footer, and long pages can be navigated via `offset` or searched via `query`.
+- **JS-only pages**: thin HTML shells return an actionable `scrape_js` suggestion.
+- **Paywall & auth walls**: 200-OK login walls and paywall teasers are skipped when readable article content is thin (`<600` chars), without discarding public articles that embed navbar login modals.
+- **SSRF & size protection**: blocks private/loopback/metadata hosts and caps response downloads at 10 MB via pooled streaming sessions.
 
 ### PDF Extraction
 
@@ -393,6 +393,7 @@ All settings can be overridden with environment variables:
 | `MODEL_NAME` | `gemini-2.5-flash` | Primary model identifier |
 | `WEB_REQUEST_TIMEOUT` | `30` | Seconds before HTTP request timeout |
 | `CODE_EXECUTION_TIMEOUT` | `60` | Seconds before subprocess kill |
+| `ALLOW_CODE_EXECUTION` | `false` | Opt-in gate to enable the local `execute_code` Python subprocess tool (also `--allow-code`) |
 | `LOG_LEVEL` | `WARNING` | Python logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). Set to `DEBUG` or `INFO` to see per-step reasoning and tool calls in the terminal. |
 | `QUIET_FALLBACK` | `false` | Set to `true` to suppress the "Rate limit reached… Switching to…" console message when the model fallback chain activates. Useful in scripted or CI contexts where provider churn is expected. |
 
@@ -470,4 +471,4 @@ Greshake, K., et al. (2023). Not What You've Signed Up For: Compromising Real-Wo
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE).

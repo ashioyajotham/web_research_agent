@@ -1,18 +1,26 @@
 """
 PDF extraction tool for fetching and parsing PDF documents.
-Extracts text and tables from PDFs — critical for sustainability reports,
-academic papers, and financial documents.
+Caches downloaded PDFs locally across page-range calls and stops parsing early
+once the character budget is reached instead of eagerly parsing hundreds of pages.
 """
 
+import hashlib
 import io
 import logging
-import re
+import tempfile
+import time
+from pathlib import Path
+from typing import List, Optional
+
 import requests
-from typing import Optional
 
 from .base import Tool
+from .scrape import validate_public_http_url
 
 logger = logging.getLogger(__name__)
+
+_MAX_PDF_BYTES = 25 * 1024 * 1024  # 25 MB safety cap
+_CACHE_TTL_SECONDS = 3600
 
 try:
     import pdfplumber
@@ -31,6 +39,7 @@ class PDFExtractTool(Tool):
     def __init__(self, timeout: int = 30, max_length: int = 12000):
         self.timeout = timeout
         self.max_length = max_length
+        self._session = requests.Session()
         super().__init__()
 
     @property
@@ -43,45 +52,36 @@ class PDFExtractTool(Tool):
 
 Parameters:
 - url (str, required): The URL of the PDF file
-- pages (str, optional): Page range to extract, e.g. "1-5" or "3" or "all" (default: "all")
+- pages (str, optional): Page range to extract, e.g. "1-5" or "12,14" or "all" (default: "all")
 
 Returns:
-Extracted text content and tables from the PDF, formatted for readability.
-Tables are rendered with aligned columns so numerical values are clear.
-The header shows total page count so you can request specific page ranges
-if the document is too large.
-
-Use this tool when you need to:
-- Read sustainability/ESG reports for emissions data (Scope 1, 2, 3)
-- Extract financial figures from annual reports
-- Parse tables from academic papers or datasets
-- Get specific numerical data from regulatory filings
-
-Example usage:
-url: "https://www.volkswagenag.com/en/sustainability/report.pdf"
-url: "https://example.com/annual-report-2023.pdf", pages: "12-18"
-
-Note: For large PDFs, first call without pages to see the page count and
-table of contents, then call again with a targeted page range.
+Extracted text and tables with total page count in the header.
 """
 
-    def execute(self, url: str, pages: str = "all") -> str:
-        if not pdfplumber_available:
-            return (
-                "Error: pdfplumber is not installed. "
-                "Install it with: pip install pdfplumber"
-            )
+    @staticmethod
+    def _cache_file_for_url(url: str) -> Path:
+        cache_dir = Path(tempfile.gettempdir()) / "webresearch_pdf_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
+        return cache_dir / f"{digest}.pdf"
 
-        if not url or not url.strip():
-            return "Error: URL cannot be empty"
+    def _fetch_pdf_bytes(self, url: str) -> bytes | str:
+        cache_file = self._cache_file_for_url(url)
+        if cache_file.exists():
+            age = time.time() - cache_file.stat().st_mtime
+            if age < _CACHE_TTL_SECONDS and cache_file.stat().st_size > 0:
+                logger.info("Using cached PDF for %s", url)
+                return cache_file.read_bytes()
 
-        try:
-            logger.info(f"Downloading PDF: {url}")
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Accept": "application/pdf,*/*",
-            }
-            response = requests.get(url, headers=headers, timeout=self.timeout)
+        logger.info("Downloading PDF: %s", url)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/pdf,*/*",
+        }
+        with self._session.get(url, headers=headers, timeout=self.timeout, stream=True) as response:
+            redirect_err = validate_public_http_url(response.url)
+            if redirect_err:
+                return redirect_err
 
             if response.status_code in (401, 403):
                 return (
@@ -100,25 +100,59 @@ table of contents, then call again with a targeted page range.
                     "The PDF may be behind a login page. Use the scrape tool instead."
                 )
 
-            pdf_bytes = io.BytesIO(response.content)
-            return self._extract(pdf_bytes, url, pages)
+            chunks: List[bytes] = []
+            total = 0
+            for chunk in response.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_PDF_BYTES:
+                    return (
+                        f"Error: PDF at {url} exceeds {_MAX_PDF_BYTES // (1024 * 1024)} MB safety limit."
+                    )
 
+            data = b"".join(chunks)
+
+        try:
+            cache_file.write_bytes(data)
+        except OSError:
+            pass
+        return data
+
+    def execute(self, url: str, pages: str = "all") -> str:
+        if not pdfplumber_available:
+            return "Error: pdfplumber is not installed. Install it with: pip install pdfplumber"
+
+        if not url or not url.strip():
+            return "Error: URL cannot be empty"
+
+        url = url.strip()
+        url_err = validate_public_http_url(url)
+        if url_err:
+            return url_err
+
+        try:
+            fetched = self._fetch_pdf_bytes(url)
+            if isinstance(fetched, str):
+                return fetched
+            return self._extract(io.BytesIO(fetched), url, pages)
         except requests.exceptions.Timeout:
             return f"Error: Request timed out after {self.timeout}s for: {url}"
         except requests.exceptions.RequestException as e:
             return f"Error: Failed to fetch PDF {url}: {str(e)}"
         except Exception as e:
-            logger.error(f"Unexpected error extracting PDF {url}: {str(e)}")
+            logger.error("Unexpected error extracting PDF %s: %s", url, e)
             return f"Error: Unexpected error reading PDF {url}: {str(e)}"
 
-    def _parse_page_range(self, pages_str: str, total_pages: int):
-        """Parse pages string into a list of 0-based page indices."""
+    def _parse_page_range(self, pages_str: str, total_pages: int) -> List[int]:
+        if total_pages <= 0:
+            return []
         if not pages_str or pages_str.strip().lower() == "all":
             return list(range(total_pages))
 
-        pages_str = pages_str.strip()
-        indices = []
-        for part in pages_str.split(","):
+        indices: List[int] = []
+        for part in pages_str.strip().split(","):
             part = part.strip()
             if "-" in part:
                 start, end = part.split("-", 1)
@@ -139,75 +173,65 @@ table of contents, then call again with a targeted page range.
         return indices if indices else list(range(total_pages))
 
     def _format_table(self, table) -> str:
-        """Format a pdfplumber table as an aligned plain-text grid."""
+        """Format a pdfplumber table as a compact markdown table."""
         if not table:
             return ""
 
-        # Normalise: replace None with empty string, strip whitespace
         rows = []
         for row in table:
-            rows.append([
-                str(cell).strip() if cell is not None else ""
+            cleaned_row = [
+                " ".join(str(cell).split()).replace("|", "\\|") if cell is not None else ""
                 for cell in row
-            ])
+            ]
+            if any(cleaned_row):
+                rows.append(cleaned_row)
 
         if not rows:
             return ""
 
-        # Compute column widths
         n_cols = max(len(r) for r in rows)
-        col_widths = [0] * n_cols
-        for row in rows:
-            for j, cell in enumerate(row):
-                if j < n_cols:
-                    col_widths[j] = max(col_widths[j], len(cell))
+        rows = [r + [""] * (n_cols - len(r)) for r in rows]
 
-        # Render
-        sep = "+" + "+".join("-" * (w + 2) for w in col_widths) + "+"
-        lines = [sep]
-        for i, row in enumerate(rows):
-            padded = []
-            for j in range(n_cols):
-                cell = row[j] if j < len(row) else ""
-                padded.append(f" {cell:<{col_widths[j]}} ")
-            lines.append("|" + "|".join(padded) + "|")
-            if i == 0:  # header separator
-                lines.append(sep)
-        lines.append(sep)
+        lines = [
+            "| " + " | ".join(rows[0]) + " |",
+            "| " + " | ".join("---" for _ in range(n_cols)) + " |",
+        ]
+        for r in rows[1:]:
+            lines.append("| " + " | ".join(r) + " |")
         return "\n".join(lines)
 
     def _extract(self, pdf_bytes: io.BytesIO, url: str, pages_str: str) -> str:
         with pdfplumber.open(pdf_bytes) as pdf:
             total = len(pdf.pages)
-            page_indices = self._parse_page_range(pages_str, total)
+            if total == 0:
+                return f"PDF: {url}\nTotal pages: 0 (empty PDF)"
 
-            sections = [
-                f"PDF: {url}",
-                f"Total pages: {total}  |  Extracting pages: {page_indices[0]+1}–{page_indices[-1]+1} of {total}",
-                "=" * 80,
-            ]
+            page_indices = self._parse_page_range(pages_str, total)
+            sections: List[str] = []
+            char_count = 0
+            last_page_extracted = page_indices[0] + 1
+            stopped_early = False
 
             for idx in page_indices:
                 page = pdf.pages[idx]
-                sections.append(f"\n--- Page {idx + 1} ---")
+                page_parts = [f"\n--- Page {idx + 1} ---"]
 
-                # Extract tables first (structural data is most valuable)
                 tables = page.extract_tables()
                 if tables:
                     for t_idx, table in enumerate(tables):
                         if table and any(any(cell for cell in row) for row in table):
-                            sections.append(f"\n[Table {t_idx + 1}]")
-                            sections.append(self._format_table(table))
+                            page_parts.append(f"\n[Table {t_idx + 1}]")
+                            page_parts.append(self._format_table(table))
 
-                # Extract remaining text (exclude table bounding boxes to avoid duplication)
                 try:
                     table_bboxes = [t.bbox for t in page.find_tables()]
                     if table_bboxes:
-                        # Crop out table regions and extract text from the rest
                         remaining_text = page.filter(
                             lambda obj: not any(
-                                obj["x0"] >= bbox[0] and obj["top"] >= bbox[1]
-                                and obj["x1"] <= bbox[2] and obj["bottom"] <= bbox[3]
+                                obj["x0"] >= bbox[0]
+                                and obj["top"] >= bbox[1]
+                                and obj["x1"] <= bbox[2]
+                                and obj["bottom"] <= bbox[3]
                                 for bbox in table_bboxes
                             )
                         ).extract_text()
@@ -219,22 +243,41 @@ table of contents, then call again with a targeted page range.
                 if remaining_text and remaining_text.strip():
                     cleaned = _clean_text(remaining_text)
                     if cleaned:
-                        sections.append(cleaned)
+                        page_parts.append(cleaned)
 
-            result = "\n".join(sections)
+                page_block = "\n".join(page_parts)
+                sections.append(page_block)
+                char_count += len(page_block)
+                last_page_extracted = idx + 1
 
-            if len(result) > self.max_length:
+                # Early-stop instead of parsing all remaining pages beyond max_length
+                if char_count >= self.max_length and idx != page_indices[-1]:
+                    stopped_early = True
+                    break
+
+            header = (
+                f"PDF: {url}\n"
+                f"Total pages: {total}  |  Extracted through page {last_page_extracted} of {total}\n"
+                + "=" * 80
+            )
+            result = header + "\n" + "\n".join(sections)
+            total_extracted = len(result)
+
+            if total_extracted > self.max_length or stopped_early:
+                next_start = min(last_page_extracted + 1, total)
+                next_end = min(next_start + 5, total)
                 result = result[: self.max_length]
                 result += (
-                    f"\n\n... [Truncated. Total extracted: {len(result)} chars. "
-                    f"Use pages= parameter to target specific pages, e.g. pages=\"{page_indices[0]+1}-{min(page_indices[0]+5, total)}\"]"
+                    f"\n\n... [Truncated at page {last_page_extracted}/{total} "
+                    f"({total_extracted:,} chars extracted). "
+                    f'Request specific pages next, e.g. pages="{next_start}-{next_end}"]'
                 )
 
             return result
 
 
 def _clean_text(text: str) -> str:
-    """Strip leading/trailing whitespace per line; collapse 3+ blank lines to at most 1."""
+    """Strip leading/trailing whitespace per line; collapse consecutive blank lines."""
     result = []
     blank_count = 0
     for line in text.split("\n"):

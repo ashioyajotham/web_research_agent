@@ -1,7 +1,7 @@
 [
   {
     "id": "bc-001",
-    "problem": "What was the original name of the programming language that would later become known as Python?",
+    "problem": "What was the name of the predecessor programming language developed at CWI that directly inspired Guido van Rossum's design of Python?",
     "answer": "ABC",
     "difficulty": "easy",
     "notes": "Historical fact about Python's predecessor language"

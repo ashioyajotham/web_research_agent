@@ -1,22 +1,25 @@
 """
-Web search tool using Serper.dev API.
-Allows the agent to search Google for information.
+Web search tool using Serper.dev API with graceful HTML search fallback.
+Allows the agent to search the web for information.
 """
 
 import json
 import logging
+import re
 import threading
-import requests
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
+from urllib.parse import unquote
+
+import requests
 
 from .base import Tool
 
 logger = logging.getLogger(__name__)
 
 _MONTHLY_LIMIT = 2500
-_usage_lock = threading.Lock()  # guards concurrent read-increment-write in parallel mode
+_usage_lock = threading.Lock()
 
 
 def _get_usage_path() -> Path:
@@ -57,20 +60,22 @@ def _increment_usage() -> int:
         return data["count"]
 
 
+def _unwrap_yahoo_redirect(href: str) -> str:
+    """Extract the real destination URL from Yahoo `/RU=<encoded>/RK=` tracking links."""
+    match = re.search(r"/RU=([^/]+)/RK=", href)
+    if match:
+        return unquote(match.group(1))
+    return href
+
+
 class SearchTool(Tool):
-    """Tool for searching the web using Serper.dev API."""
+    """Tool for searching the web using Serper.dev API with Yahoo HTML fallback."""
 
     def __init__(self, api_key: str, timeout: int = 30):
-        """
-        Initialize the search tool.
-
-        Args:
-            api_key: Serper.dev API key
-            timeout: Request timeout in seconds
-        """
         self.api_key = api_key
         self.timeout = timeout
         self.base_url = "https://google.serper.dev/search"
+        self._session = requests.Session()
         super().__init__()
 
     @property
@@ -85,88 +90,64 @@ Parameters:
 - query (str, required): The search query string
 
 Returns:
-A formatted string containing search results with titles, links, and snippets.
-Each result includes:
-- Position number
-- Title
-- URL
-- Snippet (brief description)
-
-Use this tool when you need to:
-- Find current information on the web
-- Locate specific websites or documents
-- Research topics, people, companies, or events
-- Find sources for statements or facts
-
-Example usage:
-query: "Joe Biden statements on US-China relations 2023"
-query: "Volkswagen greenhouse gas emissions 2023"
-query: "Epoch AI dataset large-scale models"
+A formatted string containing search results with titles, URLs, and snippets.
 """
 
     def execute(self, query: str) -> str:
-        """
-        Execute a web search.
-
-        Args:
-            query: The search query string
-
-        Returns:
-            Formatted string with search results
-
-        Raises:
-            Exception: If the search fails
-        """
         if not query or not query.strip():
             return "Error: Search query cannot be empty"
 
         try:
-            logger.info(f"Searching for: {query}")
+            logger.info("Searching for: %s", query)
 
             headers = {
                 "X-API-KEY": self.api_key,
                 "Content-Type": "application/json",
             }
+            payload = {"q": query, "num": 10}
 
-            payload = {
-                "q": query,
-                "num": 10,
-            }
-
-            response = requests.post(
+            response = self._session.post(
                 self.base_url,
                 headers=headers,
                 json=payload,
                 timeout=self.timeout,
             )
 
-            # On quota/auth errors, fall through to DDG rather than hard-failing
             if response.status_code in (400, 402, 403, 429):
-                body = response.json() if response.content else {}
+                try:
+                    body = response.json() if response.content else {}
+                except ValueError:
+                    body = {}
+                msg = body.get("message", "quota/auth error") if isinstance(body, dict) else "quota/auth error"
                 logger.warning(
-                    f"Serper API returned {response.status_code} "
-                    f"({body.get('message', 'quota/auth error')}). "
-                    f"Falling back to DuckDuckGo..."
+                    "Serper API returned %s (%s). Falling back to Yahoo HTML search...",
+                    response.status_code,
+                    msg,
                 )
-                return self._fallback_ddg_search(query)
+                return self._fallback_web_search(query)
 
             response.raise_for_status()
             data = response.json()
 
             count = _increment_usage()
             if count >= _MONTHLY_LIMIT * 0.9:
-                logger.warning(f"Serper API usage at {count}/{_MONTHLY_LIMIT} ({count/_MONTHLY_LIMIT*100:.0f}%)")
+                logger.warning(
+                    "Serper API usage at %d/%d (%.0f%%)",
+                    count,
+                    _MONTHLY_LIMIT,
+                    count / _MONTHLY_LIMIT * 100,
+                )
 
             return self._format_results(data, query)
 
         except requests.exceptions.RequestException as e:
-            logger.warning(f"Serper API network error ({e}). Falling back to DuckDuckGo...")
-            return self._fallback_ddg_search(query)
+            logger.warning("Serper API network error (%s). Falling back to Yahoo HTML search...", e)
+            return self._fallback_web_search(query)
         except Exception as e:
-            logger.warning(f"Serper API unexpected error ({e}). Falling back to DuckDuckGo...")
-            return self._fallback_ddg_search(query)
+            logger.warning("Serper API unexpected error (%s). Falling back to Yahoo HTML search...", e)
+            return self._fallback_web_search(query)
 
-    def _fallback_ddg_search(self, query: str) -> str:
+    def _fallback_web_search(self, query: str) -> str:
         """Fallback search using Yahoo Search HTML scraping when Serper API is unavailable."""
         try:
             from bs4 import BeautifulSoup
@@ -175,11 +156,14 @@ query: "Epoch AI dataset large-scale models"
 
         try:
             headers = {
-                "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                ),
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.9",
             }
-            res = requests.get(
+            res = self._session.get(
                 "https://search.yahoo.com/search",
                 params={"p": query},
                 headers=headers,
@@ -189,63 +173,46 @@ query: "Epoch AI dataset large-scale models"
                 return f"Error: Search unavailable (Serper quota exceeded; Yahoo returned {res.status_code})"
 
             soup = BeautifulSoup(res.text, "html.parser")
-
-            # Extract title+URL from compTitle divs, snippets from adjacent text
             title_divs = soup.find_all("div", class_="compTitle")
-            paras = [
-                p.get_text(strip=True)
-                for p in soup.find_all("p")
-                if len(p.get_text(strip=True)) > 40
-            ]
-
-            if not title_divs and not paras:
+            if not title_divs:
                 return f"No search results found for: {query}"
 
             result_parts = [f"Search results for: {query} (via Yahoo fallback)\n", "=" * 80 + "\n"]
             count = 0
-            for i, div in enumerate(title_divs[:10], 1):
-                a = div.find("a")
+            for div in title_divs:
+                a = div.find("a", href=True)
                 if not a:
                     continue
-                title = a.get_text(strip=True)
-                url = a.get("href", "N/A")
-                snippet = paras[i - 1] if i - 1 < len(paras) else ""
-                result_parts.append(f"\n[{i}] {title}")
+                url = _unwrap_yahoo_redirect(a["href"])
+                if not url.startswith(("http://", "https://")) or "yahoo.com" in url:
+                    continue
+                title = a.get_text(" ", strip=True)
+                card = div.parent
+                snippet_el = card.find("div", class_="compText") if card else None
+                snippet = snippet_el.get_text(" ", strip=True) if snippet_el else ""
+
+                count += 1
+                result_parts.append(f"\n[{count}] {title}")
                 result_parts.append(f"URL: {url}")
                 if snippet:
                     result_parts.append(f"Snippet: {snippet[:300]}")
                 result_parts.append("-" * 80)
-                count += 1
+                if count >= 10:
+                    break
 
             if count == 0:
-                # Bare paragraph fallback
-                result_parts = [f"Search results for: {query} (via Yahoo fallback)\n", "=" * 80 + "\n"]
-                for i, p in enumerate(paras[:10], 1):
-                    result_parts.append(f"\n[{i}] {p[:300]}")
-                    result_parts.append("-" * 80)
-
+                return f"No search results found for: {query}"
             return "\n".join(result_parts)
 
         except Exception as e:
-            logger.error(f"Yahoo fallback search failed: {e}")
+            logger.error("Yahoo fallback search failed: %s", e)
             return f"Error: All search providers unavailable ({e})"
 
+    # Backwards-compatible alias
+    _fallback_ddg_search = _fallback_web_search
+
     def _format_results(self, data: Dict[str, Any], query: str) -> str:
-        """
-        Format search results into a readable string.
-
-        Args:
-            data: The response data from Serper API
-            query: The original search query
-
-        Returns:
-            Formatted string with search results
-        """
-        results = []
-        results.append(f"Search results for: {query}\n")
-        results.append("=" * 80 + "\n")
-
-        # Extract organic results
+        results = [f"Search results for: {query}\n", "=" * 80 + "\n"]
         organic_results = data.get("organic", [])
 
         if not organic_results:
@@ -261,7 +228,6 @@ query: "Epoch AI dataset large-scale models"
             results.append(f"Snippet: {snippet}")
             results.append("-" * 80)
 
-        # Add knowledge graph if available
         knowledge_graph = data.get("knowledgeGraph")
         if knowledge_graph:
             results.append("\n\nKNOWLEDGE GRAPH:")
@@ -275,7 +241,6 @@ query: "Epoch AI dataset large-scale models"
                 for key, value in knowledge_graph["attributes"].items():
                     results.append(f"  - {key}: {value}")
 
-        # Add answer box if available
         answer_box = data.get("answerBox")
         if answer_box:
             results.append("\n\nANSWER BOX:")

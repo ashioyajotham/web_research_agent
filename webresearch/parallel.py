@@ -173,7 +173,7 @@ class ParallelResearchAgent:
             )
         parts.append("SUB-INVESTIGATION RESULTS:")
         for i, (q, a) in enumerate(sub_results, 1):
-            preview = a[:1500] + ("…" if len(a) > 1500 else "")
+            preview = a[:4000] + ("…" if len(a) > 4000 else "")
             parts.append(f"\n--- Sub-query {i}: {q} ---\n{preview}")
 
         parts.append(

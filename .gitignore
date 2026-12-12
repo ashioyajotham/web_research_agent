@@ -22,8 +22,11 @@ wheels/
 *.egg
 
 # Virtual Environment
+.venv/
 venv/
 ENV/
+.pytest_cache/
+.mypy_cache/
 
 # IDE
 .idea/
@@ -45,7 +48,7 @@ logs/
 **/logs/
 
 # Output artifacts (not source)
+agent_workspace/
 result.txt
 results.txt
-tasks.txt
 example_simple.txt

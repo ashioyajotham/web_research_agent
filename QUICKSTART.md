@@ -18,7 +18,7 @@ pip install "web-research-agent[browser]"    # JS-rendered page scraping via Pla
 pip install "web-research-agent[all]"        # everything
 ```
 
-Requires Python 3.8+.
+Requires Python 3.10+.
 
 ---
 
@@ -66,7 +66,13 @@ The agent will:
 3. **Scrape** — fetch and parse the most promising pages
 4. **Answer** — synthesize findings with source citations
 
-It will not answer from training data alone. If it can't verify something via live search, it says so.
+Or run directly from the command line without entering the menu:
+
+```bash
+webresearch "What were Volkswagen's Scope 1 and Scope 2 emissions in 2023?"
+webresearch --deep "Compare 2023 Scope 1+2 disclosures across EU automakers"
+webresearch --batch tasks.txt -o results.txt
+```
 
 ---
 
@@ -133,4 +139,4 @@ The `scrape_js` tool will then be available automatically.
 
 **Scrape returns empty / JS page message** — install Playwright (step 8 above) and the agent will automatically use `scrape_js` for those pages.
 
-**Windows PATH issues** — if `webresearch` isn't found after install, run `python -m cli` from the project directory, or add the Python Scripts folder to your PATH.
+**PATH issues** — if `webresearch` isn't found after install, run `python -m webresearch.cli` (or install globally via `pipx install web-research-agent` / `uv tool install web-research-agent`).

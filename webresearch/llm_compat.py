@@ -11,15 +11,18 @@ Requires the `openai` package:  pip install openai
 """
 
 import logging
+import re
 import time
-from typing import Optional
+from typing import List, Optional
 
 logger = logging.getLogger(__name__)
 
 try:
-    from openai import OpenAI, RateLimitError, APIStatusError
+    from openai import APIStatusError, OpenAI, RateLimitError
     _OPENAI_AVAILABLE = True
 except ImportError:
+    RateLimitError = None  # type: ignore[assignment,misc]
+    APIStatusError = None  # type: ignore[assignment,misc]
     _OPENAI_AVAILABLE = False
 
 
@@ -51,6 +54,27 @@ PROVIDERS = {
     ),
 }
 
+_RATE_LIMIT_PHRASES = (
+    "rate limit",
+    "rate-limit",
+    "rate_limit",
+    "ratelimit",
+    "too many requests",
+    "quota",
+)
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """Detect genuine HTTP 429 / quota errors without matching words like 'generate'."""
+    if _OPENAI_AVAILABLE and RateLimitError is not None and isinstance(exc, RateLimitError):
+        return True
+    if getattr(exc, "status_code", None) == 429:
+        return True
+    low = str(exc).lower()
+    if any(phrase in low for phrase in _RATE_LIMIT_PHRASES):
+        return True
+    return bool(re.search(r"\b429\b", low))
+
 
 class OpenAICompatibleLLMInterface:
     """
@@ -76,54 +100,68 @@ class OpenAICompatibleLLMInterface:
         self.provider_name = provider_name or base_url
         self.temperature = temperature
         self._client = OpenAI(api_key=api_key, base_url=base_url)
-        logger.info(f"Initialised {self.provider_name} interface ({model_name})")
+        logger.info("Initialised %s interface (%s)", self.provider_name, model_name)
 
     @staticmethod
     def _parse_retry_after(err_str: str) -> Optional[float]:
         """Extract retry-after seconds from a 429 error string if present."""
-        import re
-        # Groq embeds: "Please try again in 6.25s"
         m = re.search(r"try again in\s+([\d.]+)s", err_str, re.IGNORECASE)
         if m:
             return float(m.group(1)) + 1.0
-        # Generic "retry after N seconds"
         m = re.search(r"retry.{0,10}after\s+([\d.]+)\s*s", err_str, re.IGNORECASE)
         if m:
             return float(m.group(1)) + 1.0
         return None
 
-    def generate(self, prompt: str, retry_count: int = 3) -> str:
-        for attempt in range(retry_count):
+    def generate(
+        self,
+        prompt: str,
+        retry_count: int = 3,
+        stop: Optional[List[str]] = None,
+    ) -> str:
+        kwargs = {
+            "model": self.model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": self.temperature,
+            "max_tokens": 4096,
+        }
+        if stop:
+            kwargs["stop"] = stop
+
+        for attempt in range(max(1, retry_count)):
             try:
-                response = self._client.chat.completions.create(
-                    model=self.model_name,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=self.temperature,
-                    max_tokens=4096,  # 2048 truncated complex ReAct reasoning on fallback providers
-                )
+                response = self._client.chat.completions.create(**kwargs)
                 return response.choices[0].message.content or ""
 
             except Exception as e:
                 err = str(e).lower()
-                is_quota = "quota" in err or "rate" in err or "429" in err
+                is_quota = _is_rate_limit_error(e)
                 is_timeout = "timed out" in err or "timeout" in err
 
                 if not is_quota and not is_timeout:
                     raise
 
-                logger.warning(f"[{self.provider_name}] attempt {attempt + 1}/{retry_count} failed: {str(e)[:120]}")
+                logger.warning(
+                    "[%s] attempt %d/%d failed: %s",
+                    self.provider_name,
+                    attempt + 1,
+                    retry_count,
+                    str(e)[:120],
+                )
 
                 if attempt < retry_count - 1:
                     if is_timeout:
-                        # Short fixed delay for timeouts — these are infra hiccups,
-                        # not per-minute bucket exhaustion.
                         delay = 5.0
                     else:
-                        # Honour the server's retry-after hint; fall back to
-                        # exponential backoff but floor at 10s for per-minute limits.
                         hint = self._parse_retry_after(str(e))
                         delay = hint if hint else max(10.0, 2 ** (attempt + 2))
-                    logger.warning(f"[{self.provider_name}] waiting {delay:.0f}s before retry (attempt {attempt+1}/{retry_count})")
+                    logger.warning(
+                        "[%s] waiting %.0fs before retry (attempt %d/%d)",
+                        self.provider_name,
+                        delay,
+                        attempt + 1,
+                        retry_count,
+                    )
                     time.sleep(delay)
                 else:
                     label = "timed out" if is_timeout else "rate-limited"

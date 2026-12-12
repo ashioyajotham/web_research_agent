@@ -1,69 +1,166 @@
 """
-Code execution tool for running Python code in a sandboxed environment.
-Uses AST analysis to block dangerous operations before execution.
+Opt-in Python code execution tool (`--allow-code` / `ALLOW_CODE_EXECUTION=true`).
+Uses `sys.executable`, shares `agent_workspace/` with `FileOpsTool`, strips
+sensitive environment secrets, and applies hardened AST static checks.
+
+Note: AST checks are defense-in-depth, not an OS/container security boundary;
+this tool is therefore disabled by default unless opted into.
 """
 
 import ast
 import logging
 import os
 import subprocess
+import sys
 import tempfile
+from pathlib import Path
 from typing import Optional
 
 from .base import Tool
 
 logger = logging.getLogger(__name__)
 
-# Modules that can be used to escape the sandbox or access the network/OS
-_BLOCKED_MODULES = frozenset({
-    "subprocess", "socket", "socketserver",
-    "ftplib", "smtplib", "telnetlib", "imaplib", "poplib", "nntplib",
-    "paramiko", "fabric",
-    "ctypes", "cffi",
-    "winreg", "msilib", "msvcrt",
-    "importlib",
-})
-
-# os module attributes that can spawn processes or manipulate the system
-_BLOCKED_OS_ATTRS = frozenset({
-    "system", "popen", "popen2", "popen3", "popen4",
-    "execv", "execve", "execvp", "execvpe", "execlp", "execlpe",
-    "spawnl", "spawnle", "spawnlp", "spawnlpe",
-    "spawnv", "spawnve", "spawnvp", "spawnvpe",
-    "fork", "forkpty",
-    "kill", "killpg", "abort",
-    "putenv", "unsetenv",
-})
-
-# Sensitive environment variable prefixes to strip from the subprocess
-_SENSITIVE_ENV_PREFIXES = (
-    "GEMINI", "SERPER", "OPENAI", "ANTHROPIC", "HUGGING",
-    "AWS", "AZURE", "GCP", "GOOGLE_API",
+_BLOCKED_MODULES = frozenset(
+    {
+        "subprocess",
+        "socket",
+        "socketserver",
+        "urllib",
+        "urllib3",
+        "http",
+        "requests",
+        "httpx",
+        "aiohttp",
+        "websocket",
+        "websockets",
+        "playwright",
+        "ftplib",
+        "smtplib",
+        "telnetlib",
+        "imaplib",
+        "poplib",
+        "nntplib",
+        "paramiko",
+        "fabric",
+        "ctypes",
+        "cffi",
+        "pty",
+        "multiprocessing",
+        "winreg",
+        "msilib",
+        "msvcrt",
+        "importlib",
+        "builtins",
+        "inspect",
+        "shutil",
+    }
 )
+
+_BLOCKED_OS_ATTRS = frozenset(
+    {
+        "system",
+        "popen",
+        "popen2",
+        "popen3",
+        "popen4",
+        "execv",
+        "execve",
+        "execvp",
+        "execvpe",
+        "execlp",
+        "execlpe",
+        "spawnl",
+        "spawnle",
+        "spawnlp",
+        "spawnlpe",
+        "spawnv",
+        "spawnve",
+        "spawnvp",
+        "spawnvpe",
+        "fork",
+        "forkpty",
+        "kill",
+        "killpg",
+        "abort",
+        "putenv",
+        "unsetenv",
+        "environ",
+    }
+)
+
+_BLOCKED_BUILTINS = frozenset(
+    {
+        "eval",
+        "exec",
+        "__import__",
+        "compile",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+        "breakpoint",
+    }
+)
+
+_SENSITIVE_ENV_PREFIXES = (
+    "GEMINI",
+    "SERPER",
+    "GROQ",
+    "OPENROUTER",
+    "DEEPSEEK",
+    "OLLAMA",
+    "OPENAI",
+    "ANTHROPIC",
+    "HUGGING",
+    "HF_",
+    "AWS",
+    "AZURE",
+    "GCP",
+    "GOOGLE",
+    "GITHUB",
+    "PYPI",
+)
+
+_SENSITIVE_ENV_SUFFIXES = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_CREDENTIAL")
+
+
+def _is_sensitive_env_var(name: str) -> bool:
+    upper = name.upper()
+    return any(upper.startswith(p) for p in _SENSITIVE_ENV_PREFIXES) or any(
+        upper.endswith(s) for s in _SENSITIVE_ENV_SUFFIXES
+    )
 
 
 def _check_code_safety(code: str) -> Optional[str]:
     """
-    Analyse code with AST and return an error string if unsafe, else None.
-    Blocks dangerous module imports and os.* shell-escape calls.
+    Analyse Python source with AST and return an error string if disallowed
+    constructs are detected, else None.
     """
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
         hint = ""
         if "triple-quoted" in str(e) or "unterminated" in str(e):
-            hint = " Tip: avoid triple-quoted strings (\"\"\"...\"\"\" or \'\'\'...\'\'\'); use single/double quotes with escaped characters instead."
+            hint = (
+                " Tip: avoid triple-quoted strings; use single/double quotes "
+                "with escaped characters instead."
+            )
         return f"Syntax error in code: {e}{hint}"
 
+    os_aliases = {"os"}
+
     for node in ast.walk(tree):
-        # Block dangerous top-level imports
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
+                if top == "os" and alias.asname:
+                    os_aliases.add(alias.asname)
                 if top in _BLOCKED_MODULES:
                     return (
                         f"Sandbox blocked: cannot import '{alias.name}'. "
-                        f"Network and process modules are not allowed."
+                        "Network, introspection, and process modules are not allowed."
                     )
 
         elif isinstance(node, ast.ImportFrom):
@@ -72,43 +169,52 @@ def _check_code_safety(code: str) -> Optional[str]:
                 if top in _BLOCKED_MODULES:
                     return (
                         f"Sandbox blocked: cannot import from '{node.module}'. "
-                        f"Network and process modules are not allowed."
+                        "Network, introspection, and process modules are not allowed."
                     )
+                if top == "os":
+                    for alias in node.names:
+                        if alias.name == "*" or alias.name in _BLOCKED_OS_ATTRS:
+                            return (
+                                f"Sandbox blocked: cannot import '{alias.name}' from 'os'. "
+                                "Process execution and environment access are not allowed."
+                            )
 
-        # Block dangerous os.* attribute access (e.g. os.system, os.fork)
-        elif isinstance(node, ast.Attribute):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
             if (
                 isinstance(node.value, ast.Name)
-                and node.value.id == "os"
+                and node.value.id in os_aliases
                 and node.attr in _BLOCKED_OS_ATTRS
             ):
                 return (
                     f"Sandbox blocked: 'os.{node.attr}' is not allowed. "
-                    f"Use os.path and os.listdir for file operations."
+                    "Use os.path and os.listdir for file operations."
                 )
 
-        # Block dynamic execution builtins that bypass import scanning.
-        # __import__ skips ast.Import nodes; eval/exec run dynamically
-        # constructed strings that were never parsed by this checker.
         elif isinstance(node, ast.Call):
-            if (
-                isinstance(node.func, ast.Name)
-                and node.func.id in ("eval", "exec", "__import__", "compile")
-            ):
+            if isinstance(node.func, ast.Name) and node.func.id in _BLOCKED_BUILTINS:
                 return (
                     f"Sandbox blocked: '{node.func.id}' is not permitted. "
-                    "Dynamic code execution and import bypasses are not allowed."
+                    "Dynamic code execution and reflection bypasses are not allowed."
                 )
 
     return None
 
 
 class CodeExecutorTool(Tool):
-    """Tool for executing Python code in a sandboxed environment."""
+    """Tool for executing Python calculations and data-processing snippets."""
 
-    def __init__(self, timeout: int = 60, max_output_length: int = 10000):
+    def __init__(
+        self,
+        timeout: int = 60,
+        max_output_length: int = 10000,
+        workspace_dir: Optional[Path] = None,
+    ):
         self.timeout = timeout
         self.max_output_length = max_output_length
+        self.workspace_dir = (
+            Path(workspace_dir) if workspace_dir else (Path.cwd() / "agent_workspace")
+        )
         super().__init__()
 
     @property
@@ -117,80 +223,57 @@ class CodeExecutorTool(Tool):
 
     @property
     def description(self) -> str:
-        return """Execute Python code and return the output.
+        return """Execute Python code in `agent_workspace/` and return stdout/stderr.
 
 Parameters:
-- code (str, required): The Python code to execute
-
-Returns:
-The output (stdout and stderr) from executing the code.
-
-Use this tool when you need to:
-- Process data (CSV, JSON, etc.)
-- Perform calculations or data analysis
-- Parse and transform information
-- Generate formatted output
-- Extract specific information from structured data
-
-Example usage:
-code: '''
-import pandas as pd
-df = pd.read_csv('data.csv')
-print(df.head())
-'''
-
-code: '''
-# Calculate percentage change
-old_value = 1000
-new_value = 850
-change = ((new_value - old_value) / old_value) * 100
-print(f"Change: {change:.2f}%")
-'''
+- code (str, required): Python snippet for calculations or CSV/JSON analysis
 
 Notes:
-- Code runs in an isolated temporary directory
-- Network access and process spawning are blocked for security
-- Common data libraries (pandas, numpy, json, etc.) are available
-- Timeout: 60 seconds
-- IMPORTANT: Do NOT use triple-quoted strings (\"\"\"...\"\"\" or \'\'\'...\'\'\'). They cause
-  syntax errors when the content contains quotes. Use single or double quoted
-  strings with escaped characters, or build strings with concatenation instead.
+- Runs inside `agent_workspace/` (shares files read/written by `file_ops`)
+- Network and subprocess modules are blocked
+- Avoid triple-quoted strings inside JSON arguments
 """
 
     def execute(self, code: str) -> str:
         if not code or not code.strip():
             return "Error: Code cannot be empty"
 
-        # Safety check before execution
         safety_error = _check_code_safety(code)
         if safety_error:
-            logger.warning(f"Code blocked by sandbox: {safety_error}")
+            logger.warning("Code blocked by sandbox: %s", safety_error)
             return f"Sandbox error: {safety_error}"
 
+        code_path: Optional[str] = None
         try:
-            logger.info(f"Executing sandboxed code ({len(code)} chars)")
+            logger.info("Executing Python snippet (%d chars)", len(code))
 
-            # Build a clean environment — strip sensitive API keys
             clean_env = {
-                k: v for k, v in os.environ.items()
-                if not any(k.upper().startswith(p) for p in _SENSITIVE_ENV_PREFIXES)
+                k: v
+                for k, v in os.environ.items()
+                if not _is_sensitive_env_var(k)
             }
-            # Keep PATH so Python can find stdlib / site-packages
             clean_env.setdefault("PATH", os.environ.get("PATH", ""))
 
-            with tempfile.TemporaryDirectory() as sandbox_dir:
-                code_file = os.path.join(sandbox_dir, "code.py")
-                with open(code_file, "w", encoding="utf-8") as f:
-                    f.write(code)
+            self.workspace_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                suffix=".py",
+                prefix="_exec_",
+                dir=self.workspace_dir,
+                encoding="utf-8",
+                delete=False,
+            ) as tmp:
+                tmp.write(code)
+                code_path = tmp.name
 
-                result = subprocess.run(
-                    ["python", code_file],
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    cwd=sandbox_dir,   # isolated temp dir, not user cwd
-                    env=clean_env,
-                )
+            result = subprocess.run(
+                [sys.executable, code_path],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                cwd=str(self.workspace_dir),
+                env=clean_env,
+            )
 
             output = ""
             if result.stdout:
@@ -199,28 +282,35 @@ Notes:
                 if output:
                     output += "\n\n"
                 output += "STDERR:\n" + result.stderr
-
             if not output:
                 output = "Code executed successfully with no output."
-
             if result.returncode != 0:
                 output += f"\n\nReturn code: {result.returncode}"
 
             return self._truncate_output(output)
 
         except subprocess.TimeoutExpired:
-            logger.error(f"Code execution timed out after {self.timeout}s")
+            logger.error("Code execution timed out after %ss", self.timeout)
             return f"Error: Code execution timed out after {self.timeout} seconds"
         except FileNotFoundError:
-            logger.error("Python interpreter not found")
-            return "Error: Python interpreter not found. Make sure Python is installed and in PATH."
+            logger.error("Python interpreter not found: %s", sys.executable)
+            return "Error: Python interpreter not found."
         except Exception as e:
-            logger.error(f"Unexpected error during code execution: {str(e)}")
+            logger.error("Unexpected error during code execution: %s", e)
             return f"Error: Unexpected error during code execution: {str(e)}"
+        finally:
+            if code_path and os.path.exists(code_path):
+                try:
+                    os.remove(code_path)
+                except OSError:
+                    pass
 
     def _truncate_output(self, output: str) -> str:
         if len(output) <= self.max_output_length:
             return output
         truncated = output[: self.max_output_length]
-        truncated += f"\n\n... [Output truncated. Total length: {len(output)} chars, showing first {self.max_output_length}]"
+        truncated += (
+            f"\n\n... [Output truncated. Total length: {len(output)} chars, "
+            f"showing first {self.max_output_length}]"
+        )
         return truncated

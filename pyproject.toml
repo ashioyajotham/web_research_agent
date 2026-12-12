@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "web-research-agent"
-version = "2.5.0"
+version = "2.5.1"
 description = "ReAct agent that searches, scrapes, and reasons across the web — Gemini-powered with model fallback chain"
 readme = "README.md"
-requires-python = ">=3.8"
-license = {text = "MIT"}
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
 authors = [
     {name = "Victor Jotham Ashioya", email = "victorashioya960@gmail.com"}
 ]
@@ -31,11 +31,9 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -84,11 +82,11 @@ python_classes = ["Test*"]
 python_functions = ["test_*"]
 
 [project.urls]
-Homepage = "https://github.com/victorashioya/web_research_agent"
-Documentation = "https://github.com/victorashioya/web_research_agent#readme"
-Repository = "https://github.com/victorashioya/web_research_agent"
-"Bug Tracker" = "https://github.com/victorashioya/web_research_agent/issues"
-Changelog = "https://github.com/victorashioya/web_research_agent/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/ashioyajotham/web_research_agent"
+Documentation = "https://github.com/ashioyajotham/web_research_agent#readme"
+Repository = "https://github.com/ashioyajotham/web_research_agent"
+"Bug Tracker" = "https://github.com/ashioyajotham/web_research_agent/issues"
+Changelog = "https://github.com/ashioyajotham/web_research_agent/blob/main/CHANGELOG.md"
 
 [project.scripts]
 webresearch = "webresearch.cli:main"
@@ -101,7 +99,7 @@ packages = ["webresearch", "webresearch.tools"]
 
 [tool.black]
 line-length = 88
-target-version = ['py38', 'py39', 'py310', 'py311', 'py312']
+target-version = ['py310', 'py311', 'py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -127,7 +125,7 @@ ensure_newline_before_comments = true
 line_length = 88
 
 [tool.mypy]
-python_version = "3.8"
+python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true

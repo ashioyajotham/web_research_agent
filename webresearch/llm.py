@@ -3,11 +3,15 @@ LLM interface for interacting with Google Gemini models.
 Handles all communication with the Gemini API.
 """
 
-import re
-import google.generativeai as genai
-from typing import Optional
-import time
 import logging
+import re
+import time
+import warnings
+from typing import List, Optional
+
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", category=FutureWarning)
+    import google.generativeai as genai
 
 logger = logging.getLogger(__name__)
 
@@ -18,22 +22,13 @@ class LLMInterface:
     def __init__(
         self,
         api_key: str,
-        model_name: str = "gemini-2.0-flash-exp",
+        model_name: str = "gemini-2.5-flash",
         temperature: float = 0.1,
     ):
-        """
-        Initialize the LLM interface.
-
-        Args:
-            api_key: Google Gemini API key
-            model_name: Name of the Gemini model to use
-            temperature: Temperature for response generation (0.0-1.0)
-        """
         genai.configure(api_key=api_key)
         self.model_name = model_name
         self.temperature = temperature
 
-        # Configure the model with safety settings
         self.generation_config = {
             "temperature": temperature,
             "top_p": 0.95,
@@ -41,9 +36,6 @@ class LLMInterface:
             "max_output_tokens": 8192,
         }
 
-        # BLOCK_ONLY_HIGH allows legitimate research content (geopolitical, news about
-        # violence) while still blocking obvious misuse vectors.  BLOCK_NONE on
-        # SEXUALLY_EXPLICIT and HARASSMENT has no research justification.
         self.safety_settings = [
             {
                 "category": "HARM_CATEGORY_HARASSMENT",
@@ -69,7 +61,7 @@ class LLMInterface:
             safety_settings=self.safety_settings,
         )
 
-        logger.info(f"Initialized LLM interface with model: {model_name}")
+        logger.info("Initialized LLM interface with model: %s", model_name)
 
     @staticmethod
     def _parse_retry_delay(error: Exception) -> Optional[float]:
@@ -105,38 +97,45 @@ class LLMInterface:
             f"Waiting {wait}s as requested by API before retry..."
         )
 
-    def generate(self, prompt: str, retry_count: int = 3) -> str:
+    def generate(
+        self,
+        prompt: str,
+        retry_count: int = 3,
+        stop: Optional[List[str]] = None,
+    ) -> str:
         """
-        Generate a response from the LLM.
+        Generate a response from the Gemini model.
 
         Args:
-            prompt: The input prompt
-            retry_count: Number of times to retry on failure
-
-        Returns:
-            The generated text response
-
-        Raises:
-            Exception: If all retry attempts fail
+            prompt: The input prompt.
+            retry_count: Number of attempts before raising (use 1 inside fallback chains).
+            stop: Optional stop sequences (e.g. ["\\nObservation:"]) to prevent hallucinated turns.
         """
-        for attempt in range(retry_count):
-            try:
-                response = self.model.generate_content(prompt)
+        gen_cfg = (
+            {**self.generation_config, "stop_sequences": stop}
+            if stop
+            else None
+        )
 
-                # Check if response was blocked
+        for attempt in range(max(1, retry_count)):
+            try:
+                if gen_cfg is not None:
+                    response = self.model.generate_content(prompt, generation_config=gen_cfg)
+                else:
+                    response = self.model.generate_content(prompt)
+
                 if not response.text:
                     if hasattr(response, "prompt_feedback"):
-                        logger.warning(f"Response blocked: {response.prompt_feedback}")
+                        logger.warning("Response blocked: %s", response.prompt_feedback)
                     raise ValueError("Empty response from model")
 
                 return response.text
 
             except Exception as e:
                 if self._is_daily_quota(e):
-                    # Daily quota cannot be resolved by waiting — fail immediately
                     raise Exception(self._friendly_quota_message(e))
 
-                logger.warning(f"Attempt {attempt + 1}/{retry_count} failed: {str(e)}")
+                logger.warning("Attempt %d/%d failed: %s", attempt + 1, retry_count, e)
                 if attempt < retry_count - 1:
                     delay = self._parse_retry_delay(e)
                     if delay is None:
@@ -147,4 +146,3 @@ class LLMInterface:
                     raise Exception(
                         f"Failed to generate response after {retry_count} attempts: {str(e)}"
                     )
-
