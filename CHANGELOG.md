@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-13
+
+### Fixed
+- **Resilient `search` tool `queries` alias** (`tools/search.py`) — `SearchTool.execute()` now gracefully accepts plural `queries=[...]` (or list-valued `query`) emitted occasionally by LLMs, deduplicating and executing up to 3 queries per call instead of failing with `unexpected keyword argument 'queries'`.
+- **Reliable HuggingFace BrowseComp downloads** (`benchmarks/browsecomp_runner.py`) — defaults `HF_HUB_DISABLE_XET=1` before loading `smolagents/browse_comp` to avoid flaky Xet CAS reconstruction timeouts.
+
+### Changed
+- **Updated BrowseComp benchmark results** (`README.md`, `benchmarks/browsecomp_v300_sample.json`, `benchmarks/browsecomp_v300_hf20.json`) — recorded `v3.0` decrypted HuggingFace BrowseComp score (**15.0%**, n=20, `seed=42`) and local smoke sample score (**80.0%**, 8/10, 7.3s avg/question).
+
 ## [3.0.0] - 2026-12-12
 
 ### Added

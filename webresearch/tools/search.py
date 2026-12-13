@@ -9,7 +9,7 @@ import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import unquote
 
 import requests
@@ -106,7 +106,41 @@ A formatted string containing search results with titles, URLs, and snippets.
             "required": ["query"],
         }
 
-    def execute(self, query: str) -> str:
+    def execute(
+        self,
+        query: Any = "",
+        queries: Optional[Union[str, List[str]]] = None,
+    ) -> str:
+        raw_queries: List[str] = []
+        if isinstance(query, (list, tuple)):
+            raw_queries.extend(str(q).strip() for q in query if str(q).strip())
+        elif isinstance(query, str) and query.strip():
+            raw_queries.append(query.strip())
+
+        if isinstance(queries, (list, tuple)):
+            raw_queries.extend(str(q).strip() for q in queries if str(q).strip())
+        elif isinstance(queries, str) and queries.strip():
+            raw_queries.append(queries.strip())
+
+        # Deduplicate while preserving order; cap batch alias to 3 queries per call
+        deduped: List[str] = []
+        seen: set = set()
+        for q in raw_queries:
+            if q not in seen:
+                seen.add(q)
+                deduped.append(q)
+        deduped = deduped[:3]
+
+        if not deduped:
+            return "Error: Search query cannot be empty"
+
+        if len(deduped) == 1:
+            return self._execute_single(deduped[0])
+
+        sections = [self._execute_single(q) for q in deduped]
+        return "\n\n---\n\n".join(sections)
+
+    def _execute_single(self, query: str) -> str:
         if not query or not query.strip():
             return "Error: Search query cannot be empty"
 

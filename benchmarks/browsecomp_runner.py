@@ -152,6 +152,11 @@ def load_hf_dataset(n: int = 20, seed: int = 42) -> list[dict]:
     (SHA-256 of canary → 32-byte repeating XOR key). This matches the
     decryption logic in openai/simple-evals browsecomp_eval.py.
     """
+    import os
+
+    # Prefer direct HTTPS download over HuggingFace Xet CAS to avoid flaky CAS timeouts
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
     try:
         from datasets import load_dataset
     except ImportError:

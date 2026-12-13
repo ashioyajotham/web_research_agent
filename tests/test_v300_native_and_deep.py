@@ -756,6 +756,35 @@ def test_batch_write_results_formats_md_json_and_clean_txt(tmp_path):
     assert payload["results"][0]["sources"] == ["https://example.org/a"]
 
 
+def test_search_tool_accepts_plural_queries_alias_and_caps_batch(monkeypatch):
+    from webresearch.tools.search import SearchTool
+
+    tool = SearchTool(api_key="dummy")
+    called = []
+
+    def fake_single(q: str) -> str:
+        called.append(q)
+        return f"Results for {q}"
+
+    monkeypatch.setattr(tool, "_execute_single", fake_single)
+
+    # 1. Plural `queries` list (deduped + capped at 3)
+    res = tool.execute(queries=["alpha", "beta", "alpha", "gamma", "delta"])
+    assert called == ["alpha", "beta", "gamma"]
+    assert "Results for alpha" in res and "Results for gamma" in res
+    assert "delta" not in res
+
+    # 2. Single string passed via `queries`
+    called.clear()
+    res2 = tool.execute(queries="solo query")
+    assert called == ["solo query"]
+    assert res2 == "Results for solo query"
+
+    # 3. Empty inputs still return clear error
+    assert "Error:" in tool.execute(queries=[])
+
+
+
 
 
 

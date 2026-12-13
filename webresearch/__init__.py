@@ -18,7 +18,7 @@ try:
     from importlib.metadata import version as _pkg_version
     __version__ = _pkg_version("web-research-agent")
 except Exception:
-    __version__ = "3.0.0"
+    __version__ = "3.0.1"
 __author__ = "Victor Jotham Ashioya"
 __license__ = "Apache-2.0"
 

@@ -1,0 +1,192 @@
+{
+  "run_at": "2026-12-12T14:33:53.303960",
+  "model": "gemini-2.5-flash",
+  "dataset": "local:browsecomp_sample.json",
+  "n_questions": 10,
+  "seed": 42,
+  "score": "8/10",
+  "score_pct": 80.0,
+  "avg_elapsed_s": 7.3,
+  "results": [
+    {
+      "id": "bc-001",
+      "problem": "What was the name of the predecessor programming language developed at CWI that directly inspired Guido van Rossum's design of Python?",
+      "correct_answer": "ABC",
+      "difficulty": "easy",
+      "agent_answer": "The predecessor programming language developed at CWI (Centrum Wiskunde & Informatica) that directly inspired Guido van Rossum's design of Python is **ABC**.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "ABC",
+        "reasoning": "The extracted final answer is \"ABC\", which matches the [correct_answer] \"ABC\" exactly, with no differences.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: ABC\n\nreasoning: The extracted final answer is \"ABC\", which matches the [correct_answer] \"ABC\" exactly, with no differences.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 4.0,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Historical fact about Python's predecessor language"
+    },
+    {
+      "id": "bc-002",
+      "problem": "Which chess player won the first-ever FIDE World Rapid Chess Championship in 2012?",
+      "correct_answer": "Alexander Grischuk",
+      "difficulty": "medium",
+      "agent_answer": "Russian grandmaster **Sergey Karjakin** won the first-ever official FIDE World Rapid Chess Championship in July 2012, held in Astana, Kazakhstan. He finished the tournament with 11.5 points out of 15 rounds, finishing a full point ahead of runner-up Magnus Carlsen.",
+      "verdict": {
+        "correct": false,
+        "extracted_answer": "Sergey Karjakin",
+        "reasoning": "The extracted_final_answer is \"Sergey Karjakin\", but the correct_answer is \"Alexander Grischuk\". There is a direct contradiction between the two names, meaning the extracted answer does not match the correct answer.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Sergey Karjakin\n\nreasoning: The extracted_final_answer is \"Sergey Karjakin\", but the correct_answer is \"Alexander Grischuk\". There is a direct contradiction between the two names, meaning the extracted answer does not match the correct answer.\n\ncorrect: no\n\nconfidence: 100%"
+      },
+      "elapsed_s": 5.0,
+      "n_steps": 3,
+      "agent_gave_up": false,
+      "notes": "Specific sports fact requiring navigation of chess archives"
+    },
+    {
+      "id": "bc-003",
+      "problem": "In the 2023 paper introducing the Mamba architecture (selective state space models), what was the name given to the proposed algorithm that makes the model hardware-aware?",
+      "correct_answer": "selective scan",
+      "difficulty": "hard",
+      "agent_answer": "In the 2023 paper introducing the Mamba architecture (*Mamba: Linear-Time Sequence Modeling with Selective State Spaces* by Albert Gu and TriDao), the hardware-aware algorithm designed to compute the selective state space model efficiently without materializing the large intermediate states in GPU high-bandwidth memory (HBM) is called the **selective scan** (or **fused selective scan**) algorithm.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "selective scan",
+        "reasoning": "The extracted_final_answer is \"selective scan\", which directly matches the [correct_answer] of \"selective scan\" without any meaningful differences.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: selective scan\n\nreasoning: The extracted_final_answer is \"selective scan\", which directly matches the [correct_answer] of \"selective scan\" without any meaningful differences.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 12.0,
+      "n_steps": 9,
+      "agent_gave_up": false,
+      "notes": "Requires locating and reading a specific ML paper"
+    },
+    {
+      "id": "bc-004",
+      "problem": "What is the name of the bay on which the city of Tallinn, Estonia is located?",
+      "correct_answer": "Tallinn Bay",
+      "difficulty": "easy",
+      "agent_answer": "The city of Tallinn, Estonia is located on **Tallinn Bay** (Estonian: *Tallinna laht*), which is situated on the southern coast of the Gulf of Finland.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "Tallinn Bay",
+        "reasoning": "The extracted_final_answer is \"Tallinn Bay\", which matches the [correct_answer] \"Tallinn Bay\" exactly. There are no meaningful differences between the two.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Tallinn Bay\n\nreasoning: The extracted_final_answer is \"Tallinn Bay\", which matches the [correct_answer] \"Tallinn Bay\" exactly. There are no meaningful differences between the two.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 2.9,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Geographic fact"
+    },
+    {
+      "id": "bc-005",
+      "problem": "In what year did the United States Postal Service first introduce the ZIP code system?",
+      "correct_answer": "1963",
+      "difficulty": "easy",
+      "agent_answer": "The United States Postal Service (then operating as the Post Office Department) first introduced the ZIP code system on **July 1, 1963**.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "July 1, 1963",
+        "reasoning": "The extracted final answer is \"July 1, 1963\", which contains the year 1963. The [correct_answer] is \"1963\". The extracted answer matches the correct year provided in the [correct_answer].",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: July 1, 1963\n\nreasoning: The extracted final answer is \"July 1, 1963\", which contains the year 1963. The [correct_answer] is \"1963\". The extracted answer matches the correct year provided in the [correct_answer].\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 2.5,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Historical US postal fact"
+    },
+    {
+      "id": "bc-006",
+      "problem": "What is the specific name of the self-play reinforcement learning technique used in the original AlphaGo paper (2016) that allowed the model to improve beyond human expert level?",
+      "correct_answer": "reinforcement learning from self-play",
+      "difficulty": "medium",
+      "agent_answer": "In the original 2016 AlphaGo paper (*\"Mastering the Game of Go with Deep Neural Networks and Tree Search\"*), the specific self-play reinforcement learning technique used to improve the model beyond human expert level is **policy gradient reinforcement learning** (specifically utilizing policy gradient updates from games played against randomly selected previous iterations of itself).\n\n### How the RL Pipeline Worked:\n1. **Initialization:** The reinforcement learning policy network ($p_\\rho$) was initialized with the exact weights of the supervised learning (SL) policy network ($p_\\sigma$), which had been trained on 30 million moves from human expert games.\n2. **Self-Play Mechanism:** To prevent overfitting and stabilize training, the RL policy network played games against a randomly selected previous version of itself from an earlier training iteration.\n3. **Policy Gradient Updates:** The reward function output $+1$ for a win and $-1$ for a loss at the terminal state. The model weights were updated via **stochastic gradient ascent** using policy gradients to maximize the expected outcome of these self-play games:\n   $$\\Delta\\rho \\propto z_t \\frac{\\partial \\log p_\\rho(a_t | s_t)}{\\partial\\rho}$$\n\nThis self-play reinforcement learning shifted the policy from merely predicting human moves to actively optimizing for the correct goal of winning games. On its own, without any lookahead search, the resulting RL policy network won over 80% of its games against the supervised learning network.",
+      "verdict": {
+        "correct": false,
+        "extracted_answer": "policy gradient reinforcement learning",
+        "reasoning": "The extracted final answer (\"policy gradient reinforcement learning\") specifies the exact algorithm used, whereas the correct answer is \"reinforcement learning from self-play\". Although the response provides detailed context about the self-play mechanism described in the original AlphaGo paper, the specific extracted term is more detailed and differs from the general [correct_answer].",
+        "confidence": "90%",
+        "raw": "extracted_final_answer: policy gradient reinforcement learning\n\nreasoning: The extracted final answer (\"policy gradient reinforcement learning\") specifies the exact algorithm used, whereas the correct answer is \"reinforcement learning from self-play\". Although the response provides detailed context about the self-play mechanism described in the original AlphaGo paper, the specific extracted term is more detailed and differs from the general [correct_answer].\n\ncorrect: no\n\nconfidence: 90%"
+      },
+      "elapsed_s": 11.5,
+      "n_steps": 6,
+      "agent_gave_up": false,
+      "notes": "Technical term from a seminal DeepMind paper"
+    },
+    {
+      "id": "bc-007",
+      "problem": "What is the full name of the person who invented the Dvorak Simplified Keyboard layout?",
+      "correct_answer": "August Dvorak",
+      "difficulty": "easy",
+      "agent_answer": "The full name of the person who invented the Dvorak Simplified Keyboard layout is **August Dvorak** (an American educational psychologist and professor at the University of Washington). He developed and patented the layout in the 1930s along with his brother-in-law, **William Dealey**.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "August Dvorak",
+        "reasoning": "The extracted_final_answer is \"August Dvorak\", which exactly matches the [correct_answer] \"August Dvorak\". There are no meaningful differences between the two.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: August Dvorak\n\nreasoning: The extracted_final_answer is \"August Dvorak\", which exactly matches the [correct_answer] \"August Dvorak\". There are no meaningful differences between the two.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 4.3,
+      "n_steps": 3,
+      "agent_gave_up": false,
+      "notes": "Tests precision of answer extraction"
+    },
+    {
+      "id": "bc-008",
+      "problem": "In the EU AI Act (as adopted by the European Parliament in March 2024), what is the maximum fine for violations of the prohibited AI practices provisions, expressed as a percentage of global annual worldwide turnover?",
+      "correct_answer": "7%",
+      "difficulty": "hard",
+      "agent_answer": "In the EU AI Act (adopted by the European Parliament on March 13, 2024), the maximum fine for violations of the prohibited AI practices provisions (under Article 5) is **7%** of the offender's total worldwide annual turnover for the preceding financial year (or up to €35 million, whichever is higher). \n\nSpecifically, **Article 99, Paragraph 3** of the regulation specifies that non-compliance with the prohibition of the AI practices referred to in Article 5 shall be subject to administrative fines of:\n* Up to **€35,000,000**, or\n* Up to **7%** of the undertaking's total worldwide annual turnover for the preceding financial year, whichever is higher.",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "7%",
+        "reasoning": "The extracted final answer is \"7%\", which directly matches the [correct_answer] of \"7%\" representing the maximum fine percentage for violations of the prohibited AI practices provisions in the EU AI Act. There are no meaningful differences or inconsistencies between the two.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: 7%\n\nreasoning: The extracted final answer is \"7%\", which directly matches the [correct_answer] of \"7%\" representing the maximum fine percentage for violations of the prohibited AI practices provisions in the EU AI Act. There are no meaningful differences or inconsistencies between the two.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 25.1,
+      "n_steps": 7,
+      "agent_gave_up": false,
+      "notes": "Regulatory text — requires scraping official EU or legal sources for exact figure"
+    },
+    {
+      "id": "bc-009",
+      "problem": "Which country hosted the first-ever FIFA Women's World Cup in 1991?",
+      "correct_answer": "China",
+      "difficulty": "easy",
+      "agent_answer": "The first-ever FIFA Women's World Cup in 1991 was hosted by **China** (specifically in the Guangdong province, with matches played in cities such as Guangzhou).",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "China",
+        "reasoning": "The extracted_final_answer is \"China\", which is an exact match to the [correct_answer] \"China\". There are no meaningful differences between them.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: China\n\nreasoning: The extracted_final_answer is \"China\", which is an exact match to the [correct_answer] \"China\". There are no meaningful differences between them.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 2.2,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Sports historical fact"
+    },
+    {
+      "id": "bc-010",
+      "problem": "What is the surname of the scientist after whom the unit of radioactivity (the becquerel) is named?",
+      "correct_answer": "Becquerel",
+      "difficulty": "easy",
+      "agent_answer": "The unit of radioactivity (the becquerel) is named after the French physicist **Henri Becquerel** (whose surname is **Becquerel**).",
+      "verdict": {
+        "correct": true,
+        "extracted_answer": "Becquerel",
+        "reasoning": "The extracted_final_answer is \"Becquerel\", which matches the [correct_answer] \"Becquerel\" exactly, with no differences.",
+        "confidence": "100%",
+        "raw": "extracted_final_answer: Becquerel\n\nreasoning: The extracted_final_answer is \"Becquerel\", which matches the [correct_answer] \"Becquerel\" exactly, with no differences.\n\ncorrect: yes\n\nconfidence: 100%"
+      },
+      "elapsed_s": 3.2,
+      "n_steps": 2,
+      "agent_gave_up": false,
+      "notes": "Scientific etymology — tests that agent can extract a name from a unit definition"
+    }
+  ]
+}

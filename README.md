@@ -16,11 +16,11 @@ Evaluated against [BrowseComp](https://openai.com/index/browsecomp/) (OpenAI, 20
 |---|---|---|
 | GPT-4o (no tools) | 0.6% | Published BrowseComp baseline (n=1,266) |
 | GPT-4o + web browsing | 1.9% | Published BrowseComp baseline (n=1,266) |
-| **This agent · `gemini-2.5-flash`** | **12.0%** | n=50, `smolagents/browse_comp` HF split (pre-decryption run) |
+| **This agent (`v3.0`) · `gemini-2.5-flash`** | **15.0%** | n=20, decrypted `smolagents/browse_comp` (`seed=42`, avg 45.0s/q) |
 | Claude 3.7 Sonnet | 21.0% | Published BrowseComp baseline (n=1,266) |
 | o3 Deep Research | 51.5% | Published BrowseComp baseline (n=1,266) |
 
-*(A separate 10-question local smoke sample in `benchmarks/browsecomp_sample.json` — covering historical, ML-paper, and EU regulatory lookups — scores **70.0% (7/10)** for fast offline/CI regression testing before running `--hf`.)*
+*(A separate 10-question local smoke sample in `benchmarks/browsecomp_sample.json` — covering historical, ML-paper, and EU regulatory lookups — scores **80.0% (8/10)** in 7.3s avg/question on `v3.0` for fast regression testing before running `--hf`.)*
 
 ### What the benchmark actually looks like
 
