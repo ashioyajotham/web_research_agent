@@ -1,4 +1,4 @@
-# Web Research Agent
+# Web Research Agent (TBD)
 
 A from-scratch implementation of the ReAct (Reasoning and Acting) paradigm for autonomous web research. No LangChain, no agent frameworks — just a minimal, well-structured reasoning loop with real tool use.
 
